@@ -11,7 +11,7 @@
         @fluxAppearance
     </head>
     <body class="min-h-screen bg-zinc-50 antialiased dark:bg-zinc-900">
-        <flux:sidebar sticky collapsible="mobile" class="border-e border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+        <flux:sidebar sticky collapsible="mobile" class="border-e border-zinc-200 bg-white print:hidden dark:border-zinc-700 dark:bg-zinc-900">
             <flux:sidebar.header>
                 <flux:sidebar.brand href="{{ route('dashboard') }}" name="{{ config('app.name') }}" wire:navigate>
                     <x-slot name="logo" class="rounded-lg bg-accent text-accent-foreground">
@@ -26,6 +26,71 @@
                     <flux:navlist.item icon="home" href="{{ route('dashboard') }}" :current="request()->routeIs('dashboard')" wire:navigate>
                         Dashboard
                     </flux:navlist.item>
+
+                    @canany(['production.entry', 'sales-orders.manage', 'production.reports', 'buyers.manage', 'styles.manage', 'production-units.manage', 'production-stages.manage', 'catalog.manage'])
+                        <flux:navlist.group heading="Production" expandable :expanded="request()->routeIs(['production.*', 'sales-orders.*', 'buyers.*', 'styles.*', 'production-units.*', 'production-stages.*', 'catalog.*'])">
+                            @can('production.entry')
+                                <flux:navlist.item href="{{ route('production.entry') }}" :current="request()->routeIs('production.entry')" wire:navigate>Daily Production</flux:navlist.item>
+                            @endcan
+                            @can('sales-orders.manage')
+                                <flux:navlist.item href="{{ route('sales-orders.manage') }}" :current="request()->routeIs('sales-orders.*')" wire:navigate>Sales Orders</flux:navlist.item>
+                            @endcan
+                            @can('production.reports')
+                                <flux:navlist.item href="{{ route('production.reports.progress') }}" :current="request()->routeIs('production.reports.progress')" wire:navigate>Progress Report</flux:navlist.item>
+                                <flux:navlist.item href="{{ route('production.reports.wip') }}" :current="request()->routeIs('production.reports.wip')" wire:navigate>Order WIP</flux:navlist.item>
+                            @endcan
+                            @can('buyers.manage')
+                                <flux:navlist.item href="{{ route('buyers.manage') }}" :current="request()->routeIs('buyers.manage')" wire:navigate>Buyers</flux:navlist.item>
+                            @endcan
+                            @can('styles.manage')
+                                <flux:navlist.item href="{{ route('styles.manage') }}" :current="request()->routeIs('styles.manage')" wire:navigate>Styles</flux:navlist.item>
+                            @endcan
+                            @can('production-units.manage')
+                                <flux:navlist.item href="{{ route('production-units.manage') }}" :current="request()->routeIs('production-units.manage')" wire:navigate>Units &amp; Factories</flux:navlist.item>
+                            @endcan
+                            @can('production-stages.manage')
+                                <flux:navlist.item href="{{ route('production-stages.manage') }}" :current="request()->routeIs('production-stages.manage')" wire:navigate>Process Stages</flux:navlist.item>
+                            @endcan
+                            @can('catalog.manage')
+                                <flux:navlist.item href="{{ route('catalog.manage') }}" :current="request()->routeIs('catalog.manage')" wire:navigate>Departments &amp; Sizes</flux:navlist.item>
+                            @endcan
+                            @can('delivery-challans.manage')
+                                <flux:navlist.item href="{{ route('delivery-challans.manage') }}" :current="request()->routeIs('delivery-challans.*')" wire:navigate>Delivery Challans</flux:navlist.item>
+                            @endcan
+                            @can('order-costing.reports')
+                                <flux:navlist.item href="{{ route('order-costing.reports') }}" :current="request()->routeIs('order-costing.reports')" wire:navigate>Order Costing</flux:navlist.item>
+                            @endcan
+                        </flux:navlist.group>
+                    @endcanany
+
+                    @can('export-docs.manage')
+                        <flux:navlist.group heading="Export Documents" expandable :expanded="request()->routeIs('export-docs.*')">
+                            <flux:navlist.item href="{{ route('export-docs.invoices') }}" :current="request()->routeIs('export-docs.invoices*')" wire:navigate>Commercial Invoices</flux:navlist.item>
+                            <flux:navlist.item href="{{ route('export-docs.manage') }}" :current="request()->routeIs('export-docs.manage')" wire:navigate>Letters of Credit</flux:navlist.item>
+                        </flux:navlist.group>
+                    @endcan
+
+                    @canany(['purchase-orders.manage', 'inventory.entry', 'inventory.reports', 'suppliers.manage', 'inventory-items.manage'])
+                        <flux:navlist.group heading="Procurement & Inventory" expandable :expanded="request()->routeIs(['purchase-orders.*', 'inventory.*', 'suppliers.*', 'inventory-items.*'])">
+                            @can('purchase-orders.manage')
+                                <flux:navlist.item href="{{ route('purchase-orders.manage') }}" :current="request()->routeIs('purchase-orders.*')" wire:navigate>Purchase Orders</flux:navlist.item>
+                            @endcan
+                            @can('inventory.entry')
+                                <flux:navlist.item href="{{ route('inventory.entry') }}" :current="request()->routeIs('inventory.entry')" wire:navigate>Stock Entry</flux:navlist.item>
+                            @endcan
+                            @can('inventory.reports')
+                                <flux:navlist.item href="{{ route('inventory.reports.stock') }}" :current="request()->routeIs('inventory.reports.stock')" wire:navigate>Stock Report</flux:navlist.item>
+                                <flux:navlist.item href="{{ route('inventory.reports.movements') }}" :current="request()->routeIs('inventory.reports.movements')" wire:navigate>Item Movements</flux:navlist.item>
+                                <flux:navlist.item href="{{ route('inventory.reports.finished-goods') }}" :current="request()->routeIs('inventory.reports.finished-goods')" wire:navigate>Finished Goods</flux:navlist.item>
+                            @endcan
+                            @can('suppliers.manage')
+                                <flux:navlist.item href="{{ route('suppliers.manage') }}" :current="request()->routeIs('suppliers.manage')" wire:navigate>Suppliers</flux:navlist.item>
+                            @endcan
+                            @can('inventory-items.manage')
+                                <flux:navlist.item href="{{ route('inventory-items.manage') }}" :current="request()->routeIs('inventory-items.manage')" wire:navigate>Items</flux:navlist.item>
+                            @endcan
+                        </flux:navlist.group>
+                    @endcanany
 
                     @can('accounts.reports')
                         <flux:navlist.group heading="Reports" expandable :expanded="request()->routeIs('reports.*')">
@@ -61,8 +126,8 @@
                         </flux:navlist.group>
                     @endcanany
 
-                    @canany(['branches.manage', 'users.manage', 'roles.manage'])
-                        <flux:navlist.group heading="Administration" expandable :expanded="request()->routeIs(['branches.*', 'users.*', 'roles.*'])">
+                    @canany(['branches.manage', 'users.manage', 'roles.manage', 'integration.settings'])
+                        <flux:navlist.group heading="Administration" expandable :expanded="request()->routeIs(['branches.*', 'users.*', 'roles.*', 'integration.*'])">
                             @can('branches.manage')
                                 <flux:navlist.item href="{{ route('branches.manage') }}" :current="request()->routeIs('branches.manage')" wire:navigate>Branches</flux:navlist.item>
                             @endcan
@@ -72,13 +137,16 @@
                             @can('roles.manage')
                                 <flux:navlist.item href="{{ route('roles.manage') }}" :current="request()->routeIs('roles.manage')" wire:navigate>Roles &amp; Permissions</flux:navlist.item>
                             @endcan
+                            @can('integration.settings')
+                                <flux:navlist.item href="{{ route('integration.settings') }}" :current="request()->routeIs('integration.settings')" wire:navigate>Integration Settings</flux:navlist.item>
+                            @endcan
                         </flux:navlist.group>
                     @endcanany
                 </flux:navlist>
             </flux:sidebar.nav>
         </flux:sidebar>
 
-        <flux:header sticky class="border-b border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+        <flux:header sticky class="border-b border-zinc-200 bg-white print:hidden dark:border-zinc-700 dark:bg-zinc-900">
             <flux:sidebar.toggle class="lg:hidden" icon="bars-2" inset="left" />
 
             <a href="{{ route('dashboard') }}" class="flex min-w-0 items-center gap-2 text-sm font-semibold text-zinc-900 lg:hidden dark:text-white" wire:navigate>
