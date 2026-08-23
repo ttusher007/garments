@@ -82,16 +82,23 @@ class ProductionEntryService
      * cumulative for this item, or the order qty when this is the first applicable stage
      * (Cutting typically has none — it's compared to the order qty instead, and is allowed to
      * exceed it since cut qty routinely runs a few % over to cover shipment-matching losses).
+     * Also carries this stage's own all-time cumulative already entered, so the operator can see
+     * how much of it is already recorded before adding today's figure on top.
      *
-     * @return array{label: string, qty: int}
+     * @return array{label: string, qty: int, current_label: string, current_qty: int}
      */
     public function stageQtyHint(SalesOrderItem $item, ProductionStage $stage): array
     {
         $stages = ProductionStage::active()->forModality($item->order->modality)->ordered()->get();
         $index = $stages->search(fn ($s) => $s->id === $stage->id);
 
+        $currentQty = (int) ProductionEntry::where('sales_order_item_id', $item->id)
+            ->where('production_stage_id', $stage->id)
+            ->sum('good_qty');
+        $currentLabel = $stage->name.' Total So Far';
+
         if ($index === false || $index === 0) {
-            return ['label' => 'Order Qty', 'qty' => (int) $item->order_qty];
+            return ['label' => 'Order Qty', 'qty' => (int) $item->order_qty, 'current_label' => $currentLabel, 'current_qty' => $currentQty];
         }
 
         $previousStage = $stages[$index - 1];
@@ -99,7 +106,7 @@ class ProductionEntryService
             ->where('production_stage_id', $previousStage->id)
             ->sum('good_qty');
 
-        return ['label' => $previousStage->name.' Total', 'qty' => $qty];
+        return ['label' => $previousStage->name.' Total', 'qty' => $qty, 'current_label' => $currentLabel, 'current_qty' => $currentQty];
     }
 
     /** @return array<int, array<string, mixed>> rows with ints cast, blank rows dropped */
