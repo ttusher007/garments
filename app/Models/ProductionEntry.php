@@ -10,7 +10,7 @@ class ProductionEntry extends Model
 {
     protected $fillable = [
         'date', 'production_unit_id', 'sales_order_item_id', 'production_stage_id',
-        'good_qty', 'reject_qty', 'missing_qty', 'remarks', 'created_by', 'updated_by',
+        'good_qty', 'reject_qty', 'missing_qty', 'cartons', 'remarks', 'created_by', 'updated_by',
     ];
 
     protected function casts(): array

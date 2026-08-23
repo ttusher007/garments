@@ -60,7 +60,8 @@ class ProductionReportService
                 soi.id as item_id, soi.description as item_description, soi.order_qty,
                 s.style_no, s.name as style_name, c.name as color_name, so.order_no, so.modality,
                 '.($byDate ? 'pe.date as date,' : '').'
-                SUM(pe.good_qty) as good_qty, SUM(pe.reject_qty) as reject_qty, SUM(pe.missing_qty) as missing_qty')
+                SUM(pe.good_qty) as good_qty, SUM(pe.reject_qty) as reject_qty, SUM(pe.missing_qty) as missing_qty,
+                SUM(pe.cartons) as cartons')
             ->orderBy('pu.name')
             ->orderBy('ps.sort_order')
             ->when($byDate, fn ($q) => $q->orderBy('pe.date'))
@@ -101,14 +102,14 @@ class ProductionReportService
             ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('pe.date', '>=', $v))
             ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('pe.date', '<=', $v))
             ->when($filters['stage_id'] ?? null, fn ($q, $v) => $q->where('pe.production_stage_id', $v))
-            ->groupBy('pe.sales_order_item_id', 'ps.id', 'ps.name', 'ps.sort_order')
-            ->selectRaw('pe.sales_order_item_id as item_id, ps.id as stage_id, ps.name as stage_name, ps.sort_order,
-                SUM(pe.good_qty) as good_qty')
+            ->groupBy('pe.sales_order_item_id', 'ps.id', 'ps.name', 'ps.sort_order', 'ps.is_finished_goods')
+            ->selectRaw('pe.sales_order_item_id as item_id, ps.id as stage_id, ps.name as stage_name, ps.sort_order, ps.is_finished_goods,
+                SUM(pe.good_qty) as good_qty, SUM(pe.cartons) as cartons')
             ->orderBy('ps.sort_order')
             ->get();
 
         $stages = $entrySums->unique('stage_id')->sortBy('sort_order')->values()
-            ->map(fn ($s) => ['id' => $s->stage_id, 'name' => $s->stage_name])
+            ->map(fn ($s) => ['id' => $s->stage_id, 'name' => $s->stage_name, 'is_finished_goods' => (bool) $s->is_finished_goods])
             ->values();
 
         $sumsByItem = $entrySums->groupBy('item_id');
@@ -128,6 +129,7 @@ class ProductionReportService
                 $cells = $stages->map(fn ($stage) => [
                     'order_qty' => (int) $item->order_qty,
                     'done_qty' => (int) ($byStage[$stage['id']]->good_qty ?? 0),
+                    'cartons' => (int) ($byStage[$stage['id']]->cartons ?? 0),
                 ])->values();
 
                 return [
@@ -146,6 +148,7 @@ class ProductionReportService
             'cells' => $stages->map(fn ($stage, $i) => [
                 'order_qty' => $rows->sum('order_qty'),
                 'done_qty' => $rows->sum(fn ($r) => $r['cells'][$i]['done_qty']),
+                'cartons' => $rows->sum(fn ($r) => $r['cells'][$i]['cartons']),
             ])->values(),
             'shipped_qty' => $rows->sum('shipped_qty'),
         ];
@@ -174,7 +177,7 @@ class ProductionReportService
             ->whereIn('sales_order_item_id', $order->items->pluck('id'))
             ->groupBy('sales_order_item_id', 'production_stage_id')
             ->selectRaw('sales_order_item_id, production_stage_id,
-                SUM(good_qty) as good, SUM(reject_qty) as reject, SUM(missing_qty) as missing')
+                SUM(good_qty) as good, SUM(reject_qty) as reject, SUM(missing_qty) as missing, SUM(cartons) as cartons')
             ->get()
             ->groupBy('sales_order_item_id');
 
@@ -184,9 +187,11 @@ class ProductionReportService
             $rows = $stages->values()->map(fn ($stage) => [
                 'stage_id' => $stage->id,
                 'stage_name' => $stage->name,
+                'is_finished_goods' => (bool) $stage->is_finished_goods,
                 'good' => (int) ($byStage[$stage->id]->good ?? 0),
                 'reject' => (int) ($byStage[$stage->id]->reject ?? 0),
                 'missing' => (int) ($byStage[$stage->id]->missing ?? 0),
+                'cartons' => (int) ($byStage[$stage->id]->cartons ?? 0),
             ])->all();
 
             foreach ($rows as $i => &$row) {

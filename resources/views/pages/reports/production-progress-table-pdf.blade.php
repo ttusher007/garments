@@ -27,7 +27,7 @@
                 <th class="text" rowspan="2">Color</th>
                 <th rowspan="2">Order Qty</th>
                 @foreach ($stages as $stage)
-                    <th colspan="2">{{ $stage['name'] }}</th>
+                    <th colspan="{{ $stage['is_finished_goods'] ? 3 : 2 }}">{{ $stage['name'] }}</th>
                 @endforeach
                 <th rowspan="2">Shipped</th>
             </tr>
@@ -35,6 +35,9 @@
                 @foreach ($stages as $stage)
                     <th>Ord.</th>
                     <th>Done</th>
+                    @if ($stage['is_finished_goods'])
+                        <th>Ctn</th>
+                    @endif
                 @endforeach
             </tr>
         </thead>
@@ -46,9 +49,12 @@
                     <td class="text">{{ $row['style_no'] }} — {{ $row['style_name'] }}</td>
                     <td class="text">{{ $row['color_name'] }}</td>
                     <td>{{ number_format($row['order_qty']) }}</td>
-                    @foreach ($row['cells'] as $cell)
+                    @foreach ($row['cells'] as $j => $cell)
                         <td>{{ number_format($cell['order_qty']) }}</td>
                         <td>{{ number_format($cell['done_qty']) }}</td>
+                        @if ($stages[$j]['is_finished_goods'])
+                            <td>{{ number_format($cell['cartons']) }}</td>
+                        @endif
                     @endforeach
                     <td>{{ number_format($row['shipped_qty']) }}</td>
                 </tr>
@@ -59,9 +65,12 @@
                 <tr>
                     <td class="text" colspan="4">Total</td>
                     <td>{{ number_format($totals['order_qty']) }}</td>
-                    @foreach ($totals['cells'] as $cell)
+                    @foreach ($totals['cells'] as $j => $cell)
                         <td>{{ number_format($cell['order_qty']) }}</td>
                         <td>{{ number_format($cell['done_qty']) }}</td>
+                        @if ($stages[$j]['is_finished_goods'])
+                            <td>{{ number_format($cell['cartons']) }}</td>
+                        @endif
                     @endforeach
                     <td>{{ number_format($totals['shipped_qty']) }}</td>
                 </tr>

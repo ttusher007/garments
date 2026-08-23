@@ -3,17 +3,22 @@
 use App\Livewire\Concerns\AuthorizesAccess;
 use App\Livewire\Concerns\InteractsWithToasts;
 use App\Models\Buyer;
+use App\Models\ProductionEntry;
 use App\Models\SalesOrder;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 use Livewire\WithPagination;
 
-new #[Title('Sales Orders')] class extends Component {
+new #[Title('Sales Orders')] class extends Component
+{
     use AuthorizesAccess, InteractsWithToasts, WithPagination;
 
     public string $search = '';
+
     public string $status = '';
+
     public string $modality = '';
+
     public ?int $buyer_id = null;
 
     public function mount(): void
@@ -45,7 +50,7 @@ new #[Title('Sales Orders')] class extends Component {
     {
         $order = SalesOrder::findOrFail($id);
 
-        if (\App\Models\ProductionEntry::whereIn('sales_order_item_id', $order->items()->select('id'))->exists()) {
+        if (ProductionEntry::whereIn('sales_order_item_id', $order->items()->select('id'))->exists()) {
             $this->notify('Cannot delete an order that already has production entries. Cancel it instead.', 'error');
 
             return;
@@ -137,6 +142,7 @@ new #[Title('Sales Orders')] class extends Component {
                     </flux:table.cell>
                     <flux:table.cell>
                         <div class="flex justify-end gap-2">
+                            <flux:button size="sm" variant="ghost" icon="eye" href="{{ route('sales-orders.show', $order) }}" wire:navigate aria-label="Show" />
                             <flux:button size="sm" variant="ghost" icon="pencil" href="{{ route('sales-orders.edit', $order) }}" wire:navigate aria-label="Edit" />
                             <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $order->id }})" wire:confirm="Delete this order?" aria-label="Delete" />
                         </div>

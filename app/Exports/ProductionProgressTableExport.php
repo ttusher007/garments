@@ -28,6 +28,9 @@ class ProductionProgressTableExport implements FromArray, ShouldAutoSize, WithHe
         foreach ($this->data['stages'] as $stage) {
             $headings[] = $stage['name'].' — Order Qty';
             $headings[] = $stage['name'].' — Done Qty';
+            if ($stage['is_finished_goods']) {
+                $headings[] = $stage['name'].' — Cartons';
+            }
         }
 
         $headings[] = 'Shipped';
@@ -42,9 +45,12 @@ class ProductionProgressTableExport implements FromArray, ShouldAutoSize, WithHe
         foreach ($this->data['rows'] as $i => $row) {
             $line = [$i + 1, $row['order_no'], $row['style_no'], $row['style_name'], $row['color_name'], $row['order_qty']];
 
-            foreach ($row['cells'] as $cell) {
+            foreach ($row['cells'] as $j => $cell) {
                 $line[] = $cell['order_qty'];
                 $line[] = $cell['done_qty'];
+                if ($this->data['stages'][$j]['is_finished_goods']) {
+                    $line[] = $cell['cartons'];
+                }
             }
 
             $line[] = $row['shipped_qty'];
@@ -55,9 +61,12 @@ class ProductionProgressTableExport implements FromArray, ShouldAutoSize, WithHe
         $totals = $this->data['totals'];
         if ($totals !== []) {
             $totalLine = ['', '', '', '', 'Total', $totals['order_qty']];
-            foreach ($totals['cells'] as $cell) {
+            foreach ($totals['cells'] as $j => $cell) {
                 $totalLine[] = $cell['order_qty'];
                 $totalLine[] = $cell['done_qty'];
+                if ($this->data['stages'][$j]['is_finished_goods']) {
+                    $totalLine[] = $cell['cartons'];
+                }
             }
             $totalLine[] = $totals['shipped_qty'];
             $rows[] = $totalLine;

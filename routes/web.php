@@ -54,6 +54,7 @@ Route::middleware(['auth', 'acl'])->group(function () {
     Route::livewire('/production/orders', 'pages::production.orders')->name('sales-orders.manage');
     Route::livewire('/production/orders/create', 'pages::production.order-form')->name('sales-orders.create');
     Route::livewire('/production/orders/{salesOrder}/edit', 'pages::production.order-form')->name('sales-orders.edit');
+    Route::livewire('/production/orders/{salesOrder}', 'pages::production.order-show')->name('sales-orders.show');
 
     // Daily production entry
     Route::livewire('/production/daily-entry', 'pages::production.daily-entry')->name('production.entry');

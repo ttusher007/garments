@@ -6,7 +6,8 @@ use App\Services\ProductionReportService;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
-new #[Title('Order WIP')] class extends Component {
+new #[Title('Order WIP')] class extends Component
+{
     use AuthorizesAccess;
 
     public ?int $order_id = null;
@@ -71,6 +72,7 @@ new #[Title('Order WIP')] class extends Component {
                                 <th class="py-2 pr-2 text-right">Missing</th>
                                 <th class="py-2 pr-2 text-right">WIP in Stage</th>
                                 <th class="py-2 pr-2 text-right">Balance</th>
+                                <th class="py-2 pr-2 text-right">Cartons</th>
                                 <th class="py-2 pr-2">Progress</th>
                             </tr>
                         </thead>
@@ -92,6 +94,7 @@ new #[Title('Order WIP')] class extends Component {
                                     <td class="py-2 pr-2 text-right tabular-nums {{ $stage['missing'] > 0 ? 'text-amber-600' : '' }}">{{ number_format($stage['missing']) }}</td>
                                     <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($stage['wip']) }}</td>
                                     <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($stage['balance']) }}</td>
+                                    <td class="py-2 pr-2 text-right tabular-nums">{{ $stage['is_finished_goods'] ? number_format($stage['cartons']) : '—' }}</td>
                                     <td class="py-2 pr-2 min-w-32">
                                         <div class="flex items-center gap-2">
                                             <div class="h-2 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">

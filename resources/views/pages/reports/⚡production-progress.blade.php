@@ -220,9 +220,14 @@ new #[Title('Production Progress')] class extends Component
                                     <td class="py-2 pr-2">{{ $row['style_no'] }} — {{ $row['style_name'] }}</td>
                                     <td class="py-2 pr-2">{{ $row['color_name'] }}</td>
                                     <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($row['order_qty']) }}</td>
-                                    @foreach ($row['cells'] as $cell)
+                                    @foreach ($row['cells'] as $j => $cell)
                                         <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($cell['order_qty']) }}</td>
-                                        <td class="py-2 pr-2 text-right tabular-nums {{ $cell['done_qty'] < $cell['order_qty'] ? 'text-amber-600' : 'text-emerald-600' }}">{{ number_format($cell['done_qty']) }}</td>
+                                        <td class="py-2 pr-2 text-right tabular-nums {{ $cell['done_qty'] < $cell['order_qty'] ? 'text-amber-600' : 'text-emerald-600' }}">
+                                            {{ number_format($cell['done_qty']) }}
+                                            @if ($tableStages[$j]['is_finished_goods'])
+                                                <div class="text-xs font-normal text-zinc-400">{{ number_format($cell['cartons']) }} ctn</div>
+                                            @endif
+                                        </td>
                                     @endforeach
                                     <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($row['shipped_qty']) }}</td>
                                 </tr>
@@ -232,9 +237,14 @@ new #[Title('Production Progress')] class extends Component
                             <tr class="font-medium">
                                 <td class="py-2 pr-2" colspan="4">Total</td>
                                 <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($tableTotals['order_qty']) }}</td>
-                                @foreach ($tableTotals['cells'] as $cell)
+                                @foreach ($tableTotals['cells'] as $j => $cell)
                                     <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($cell['order_qty']) }}</td>
-                                    <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($cell['done_qty']) }}</td>
+                                    <td class="py-2 pr-2 text-right tabular-nums">
+                                        {{ number_format($cell['done_qty']) }}
+                                        @if ($tableStages[$j]['is_finished_goods'])
+                                            <div class="text-xs font-normal text-zinc-400">{{ number_format($cell['cartons']) }} ctn</div>
+                                        @endif
+                                    </td>
                                 @endforeach
                                 <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($tableTotals['shipped_qty']) }}</td>
                             </tr>

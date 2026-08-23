@@ -21,7 +21,7 @@ class ProductionEntryService
     public function saveDailyEntries(string $date, int $unitId, int $salesOrderId, array $rows, int $userId): int
     {
         $rows = $this->normalize($rows);
-        $this->validate($rows);
+        $this->validate($rows, $date, $unitId);
 
         $saved = 0;
         $keptIds = [];
@@ -53,6 +53,7 @@ class ProductionEntryService
                 'good_qty' => $row['good_qty'],
                 'reject_qty' => $row['reject_qty'],
                 'missing_qty' => $row['missing_qty'],
+                'cartons' => $row['cartons'],
                 'remarks' => $row['remarks'] ?: null,
                 'updated_by' => $userId,
             ]);
@@ -76,6 +77,31 @@ class ProductionEntryService
         return $saved;
     }
 
+    /**
+     * The reference qty shown next to a row's Good input: the previous stage's all-time
+     * cumulative for this item, or the order qty when this is the first applicable stage
+     * (Cutting typically has none — it's compared to the order qty instead, and is allowed to
+     * exceed it since cut qty routinely runs a few % over to cover shipment-matching losses).
+     *
+     * @return array{label: string, qty: int}
+     */
+    public function stageQtyHint(SalesOrderItem $item, ProductionStage $stage): array
+    {
+        $stages = ProductionStage::active()->forModality($item->order->modality)->ordered()->get();
+        $index = $stages->search(fn ($s) => $s->id === $stage->id);
+
+        if ($index === false || $index === 0) {
+            return ['label' => 'Order Qty', 'qty' => (int) $item->order_qty];
+        }
+
+        $previousStage = $stages[$index - 1];
+        $qty = (int) ProductionEntry::where('sales_order_item_id', $item->id)
+            ->where('production_stage_id', $previousStage->id)
+            ->sum('good_qty');
+
+        return ['label' => $previousStage->name.' Total', 'qty' => $qty];
+    }
+
     /** @return array<int, array<string, mixed>> rows with ints cast, blank rows dropped */
     private function normalize(array $rows): array
     {
@@ -86,6 +112,7 @@ class ProductionEntryService
                 'good_qty' => max(0, (int) ($row['good_qty'] ?: 0)),
                 'reject_qty' => max(0, (int) ($row['reject_qty'] ?: 0)),
                 'missing_qty' => max(0, (int) ($row['missing_qty'] ?: 0)),
+                'cartons' => ! empty($row['cartons']) ? max(0, (int) $row['cartons']) : null,
                 'remarks' => $row['remarks'] ?? null,
             ])
             // A fully untouched row (no item, no stage, no qty) is just grid noise — drop it.
@@ -95,7 +122,7 @@ class ProductionEntryService
             ->all();
     }
 
-    private function validate(array $rows): void
+    private function validate(array $rows, string $date, int $unitId): void
     {
         if ($rows === []) {
             throw new RuntimeException('Nothing to save — add at least one production row.');
@@ -125,6 +152,46 @@ class ProductionEntryService
             if (! $stage || ! $stage->appliesTo($item->order->modality)) {
                 throw new RuntimeException("Row {$line}: the selected process does not apply to a {$item->order->modalityLabel()} order.");
             }
+
+            $this->enforceStageHierarchy($row, $item, $stage, $date, $unitId, $line);
+        }
+    }
+
+    /**
+     * A stage's all-time cumulative good qty for an item must not exceed the previous stage's
+     * (in the modality's stage sort order) — e.g. Sewing can't outrun Cutting. The very first
+     * applicable stage (typically Cutting) has no previous stage, so it is exempt: cut qty is
+     * routinely a few % above order qty to cover shipment-matching losses downstream.
+     */
+    private function enforceStageHierarchy(array $row, SalesOrderItem $item, ProductionStage $stage, string $date, int $unitId, int $line): void
+    {
+        $stages = ProductionStage::active()->forModality($item->order->modality)->ordered()->get();
+        $index = $stages->search(fn ($s) => $s->id === $stage->id);
+
+        if ($index === false || $index === 0) {
+            return;
+        }
+
+        $previousStage = $stages[$index - 1];
+
+        $previousTotal = (int) ProductionEntry::where('sales_order_item_id', $item->id)
+            ->where('production_stage_id', $previousStage->id)
+            ->sum('good_qty');
+
+        $existingGoodQty = (int) (ProductionEntry::whereDate('date', $date)
+            ->where('production_unit_id', $unitId)
+            ->where('sales_order_item_id', $item->id)
+            ->where('production_stage_id', $stage->id)
+            ->value('good_qty') ?? 0);
+
+        $currentTotal = (int) ProductionEntry::where('sales_order_item_id', $item->id)
+            ->where('production_stage_id', $stage->id)
+            ->sum('good_qty');
+
+        $projectedTotal = $currentTotal - $existingGoodQty + $row['good_qty'];
+
+        if ($projectedTotal > $previousTotal) {
+            throw new RuntimeException("Row {$line}: {$stage->name} total ({$projectedTotal}) cannot exceed {$previousStage->name} total ({$previousTotal}) for this style/color.");
         }
     }
 }
