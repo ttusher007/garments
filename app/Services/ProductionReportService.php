@@ -16,6 +16,13 @@ use Illuminate\Support\Facades\DB;
 class ProductionReportService
 {
     /**
+     * The dashboard's headline "production" figure counts only this stage's good qty, not the
+     * sum across all stages — a piece passes through Cutting, Sewing, Finishing, Packing… on its
+     * way out, so summing every stage would count the same piece several times over.
+     */
+    private const DASHBOARD_STAGE = 'Sewing';
+
+    /**
      * Production progress rows, filtered and grouped for the Progress report.
      *
      * Filters: unit_id, from, to, style_id, stage_id, order_id — all optional.
@@ -132,9 +139,46 @@ class ProductionReportService
     }
 
     /**
-     * Dashboard: units × days matrix of good qty for a month ('YYYY-MM').
+     * Dashboard: per-unit totals for one day, broken down by process (stage). The unit-level
+     * totals count only the DASHBOARD_STAGE (a piece is otherwise counted once per stage it
+     * passes through); the per-stage breakdown itself still lists every stage. Idle units still
+     * appear (with an empty stage list) so the widget reflects every active unit.
      *
-     * @return array{days: list<int>, rows: array<int, array{unit: object, cells: array<int, int>, total: int}>}
+     * @return Collection<int, array{unit: ProductionUnit, stages: Collection, good_qty: int, reject_qty: int, missing_qty: int}>
+     */
+    public function dailyByUnitAndStage(string $date): Collection
+    {
+        $stageSums = DB::table('production_entries as pe')
+            ->join('production_stages as ps', 'ps.id', '=', 'pe.production_stage_id')
+            ->whereDate('pe.date', $date)
+            ->groupBy('pe.production_unit_id', 'ps.id', 'ps.name', 'ps.sort_order')
+            ->selectRaw('pe.production_unit_id, ps.id as stage_id, ps.name as stage_name,
+                SUM(pe.good_qty) as good_qty, SUM(pe.reject_qty) as reject_qty, SUM(pe.missing_qty) as missing_qty')
+            ->orderBy('ps.sort_order')
+            ->get()
+            ->groupBy('production_unit_id');
+
+        return ProductionUnit::active()->orderBy('type')->orderBy('name')->get()
+            ->map(function (ProductionUnit $unit) use ($stageSums) {
+                $stages = $stageSums[$unit->id] ?? collect();
+                $headline = $stages->firstWhere('stage_name', self::DASHBOARD_STAGE);
+
+                return [
+                    'unit' => $unit,
+                    'stages' => $stages->values(),
+                    'good_qty' => (int) ($headline->good_qty ?? 0),
+                    'reject_qty' => (int) ($headline->reject_qty ?? 0),
+                    'missing_qty' => (int) ($headline->missing_qty ?? 0),
+                ];
+            });
+    }
+
+    /**
+     * Dashboard: units × days matrix of good qty for a month ('YYYY-MM'). Cells count only the
+     * DASHBOARD_STAGE, same as dailyByUnitAndStage — see that method's note on why. Each row also
+     * carries that unit's process-wise sum for the month, for the expandable breakdown under it.
+     *
+     * @return array{days: list<int>, rows: array<int, array{unit: object, cells: array<int, int>, total: int, stages: Collection}>}
      */
     public function monthMatrix(string $yearMonth): array
     {
@@ -142,17 +186,30 @@ class ProductionReportService
         $end = $start->copy()->endOfMonth();
         $days = range(1, $end->day);
 
-        $sums = DB::table('production_entries')
-            ->whereDate('date', '>=', $start->toDateString())
-            ->whereDate('date', '<=', $end->toDateString())
-            ->groupBy('production_unit_id', 'date')
-            ->selectRaw('production_unit_id, date, SUM(good_qty) as good_qty')
+        $sums = DB::table('production_entries as pe')
+            ->join('production_stages as ps', 'ps.id', '=', 'pe.production_stage_id')
+            ->where('ps.name', self::DASHBOARD_STAGE)
+            ->whereDate('pe.date', '>=', $start->toDateString())
+            ->whereDate('pe.date', '<=', $end->toDateString())
+            ->groupBy('pe.production_unit_id', 'pe.date')
+            ->selectRaw('pe.production_unit_id, pe.date, SUM(pe.good_qty) as good_qty')
             ->get();
 
         $byUnit = $sums->groupBy('production_unit_id');
 
+        $stageSums = DB::table('production_entries as pe')
+            ->join('production_stages as ps', 'ps.id', '=', 'pe.production_stage_id')
+            ->whereDate('pe.date', '>=', $start->toDateString())
+            ->whereDate('pe.date', '<=', $end->toDateString())
+            ->groupBy('pe.production_unit_id', 'ps.id', 'ps.name', 'ps.sort_order')
+            ->selectRaw('pe.production_unit_id, ps.id as stage_id, ps.name as stage_name,
+                SUM(pe.good_qty) as good_qty, SUM(pe.reject_qty) as reject_qty, SUM(pe.missing_qty) as missing_qty')
+            ->orderBy('ps.sort_order')
+            ->get()
+            ->groupBy('production_unit_id');
+
         $rows = ProductionUnit::active()->orderBy('type')->orderBy('name')->get()
-            ->map(function (ProductionUnit $unit) use ($byUnit, $days) {
+            ->map(function (ProductionUnit $unit) use ($byUnit, $days, $stageSums) {
                 $cells = array_fill_keys($days, 0);
                 foreach ($byUnit[$unit->id] ?? [] as $sum) {
                     $cells[Carbon::parse($sum->date)->day] = (int) $sum->good_qty;
@@ -162,6 +219,7 @@ class ProductionReportService
                     'unit' => $unit,
                     'cells' => $cells,
                     'total' => array_sum($cells),
+                    'stages' => ($stageSums[$unit->id] ?? collect())->values(),
                 ];
             })
             ->all();

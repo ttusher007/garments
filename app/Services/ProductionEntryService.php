@@ -10,7 +10,7 @@ use RuntimeException;
 /**
  * Persists the Daily Production entry grid. Each row targets the unique grain
  * (date, unit, order item, stage): existing rows are updated, all-zero rows are removed,
- * so re-opening the same day+unit and re-saving is the correction workflow.
+ * so re-opening the same day+unit+order and re-saving is the correction workflow.
  */
 class ProductionEntryService
 {
@@ -18,7 +18,7 @@ class ProductionEntryService
      * @param  array<int, array{sales_order_item_id:?int, production_stage_id:?int, good_qty:mixed, reject_qty:mixed, missing_qty:mixed, remarks:?string}>  $rows
      * @return int number of rows saved (created or updated)
      */
-    public function saveDailyEntries(string $date, int $unitId, array $rows, int $userId): int
+    public function saveDailyEntries(string $date, int $unitId, int $salesOrderId, array $rows, int $userId): int
     {
         $rows = $this->normalize($rows);
         $this->validate($rows);
@@ -64,10 +64,12 @@ class ProductionEntryService
             $saved++;
         }
 
-        // The grid shows everything recorded for this date + unit, so rows the operator
-        // removed from it are deletions.
+        // The grid shows everything recorded for this date + unit + order, so rows the operator
+        // removed from it are deletions — scoped to this order so other orders' entries for the
+        // same date + unit are left untouched.
         ProductionEntry::whereDate('date', $date)
             ->where('production_unit_id', $unitId)
+            ->whereHas('item', fn ($q) => $q->where('sales_order_id', $salesOrderId))
             ->whereNotIn('id', $keptIds)
             ->delete();
 

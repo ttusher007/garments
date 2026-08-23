@@ -8,6 +8,7 @@ use App\Livewire\Concerns\RestrictsEntryDate;
 use App\Models\ProductionEntry;
 use App\Models\ProductionStage;
 use App\Models\ProductionUnit;
+use App\Models\SalesOrder;
 use App\Models\SalesOrderItem;
 use App\Services\ProductionEntryService;
 use Livewire\Attributes\Title;
@@ -18,6 +19,7 @@ new #[Title('Daily Production')] class extends Component {
 
     public string $date = '';
     public ?int $production_unit_id = null;
+    public ?int $sales_order_id = null;
 
     /** @var array<int, array{sales_order_item_id:?int, production_stage_id:?int, good_qty:string, reject_qty:string, missing_qty:string, remarks:?string}> */
     public array $rows = [];
@@ -29,6 +31,12 @@ new #[Title('Daily Production')] class extends Component {
         $this->date = $this->defaultEntryDate();
         $this->production_unit_id = session('daily_entry.unit_id')
             ?? ProductionUnit::active()->orderBy('type')->orderBy('name')->value('id');
+        $this->sales_order_id = session('daily_entry.order_id');
+        // Drop a remembered order that no longer belongs to the restored unit.
+        if ($this->sales_order_id && ! $this->ordersForSelectedUnit()->contains('id', $this->sales_order_id)) {
+            $this->sales_order_id = null;
+            session()->forget('daily_entry.order_id');
+        }
         $this->loadRows();
     }
 
@@ -41,15 +49,24 @@ new #[Title('Daily Production')] class extends Component {
     public function updatedProductionUnitId(): void
     {
         session(['daily_entry.unit_id' => $this->production_unit_id]);
+        // Unit change invalidates the prior order — options are unit-scoped, so clear and reload.
+        $this->sales_order_id = null;
+        session()->forget('daily_entry.order_id');
         $this->loadRows();
     }
 
-    /** Pull anything already entered for this date + unit so re-opening the page is the correction workflow. */
+    public function updatedSalesOrderId(): void
+    {
+        session(['daily_entry.order_id' => $this->sales_order_id]);
+        $this->loadRows();
+    }
+
+    /** Pull anything already entered for this date + unit + order so re-opening the page is the correction workflow. */
     public function loadRows(): void
     {
         $this->resetValidation();
 
-        if (! $this->production_unit_id || ! $this->date) {
+        if (! $this->production_unit_id || ! $this->date || ! $this->sales_order_id) {
             $this->rows = [$this->emptyRow()];
 
             return;
@@ -58,6 +75,7 @@ new #[Title('Daily Production')] class extends Component {
         $existing = ProductionEntry::query()
             ->where('production_unit_id', $this->production_unit_id)
             ->whereDate('date', $this->date)
+            ->whereHas('item', fn ($q) => $q->where('sales_order_id', $this->sales_order_id))
             ->orderBy('id')
             ->get();
 
@@ -90,6 +108,14 @@ new #[Title('Daily Production')] class extends Component {
         $this->rows = array_values($this->rows);
     }
 
+    /** Clear the picked process whenever its row's style changes so a stale, possibly duplicate, process can't linger. */
+    public function updated($property): void
+    {
+        if (preg_match('/^rows\.(\d+)\.sales_order_item_id$/', $property, $m)) {
+            $this->rows[(int) $m[1]]['production_stage_id'] = null;
+        }
+    }
+
     public function getTotalsProperty(): array
     {
         $good = 0;
@@ -104,22 +130,32 @@ new #[Title('Daily Production')] class extends Component {
         return ['good' => $good, 'reject' => $reject, 'missing' => $missing];
     }
 
-    /** Stages applicable to a row's order modality, in process order. */
-    public function stagesForRow(array $row, $stages, $itemsById)
+    /** Stages applicable to a row's order modality, minus any style+process pair another row already uses (not allowed on one entry). */
+    public function stagesForRow(int $index, array $row, $stages, $itemsById)
     {
         $item = $row['sales_order_item_id'] ? ($itemsById[$row['sales_order_item_id']] ?? null) : null;
 
+        $applicable = $item ? $stages->filter(fn ($s) => $s->appliesTo($item->order->modality)) : $stages;
+
         if (! $item) {
-            return $stages;
+            return $applicable;
         }
 
-        return $stages->filter(fn ($s) => $s->appliesTo($item->order->modality));
+        $usedStageIds = collect($this->rows)
+            ->except($index)
+            ->where('sales_order_item_id', $row['sales_order_item_id'])
+            ->pluck('production_stage_id')
+            ->filter()
+            ->all();
+
+        return $applicable->reject(fn ($s) => in_array($s->id, $usedStageIds));
     }
 
     public function save(ProductionEntryService $service)
     {
         $this->validate([
             'production_unit_id' => ['required', 'integer'],
+            'sales_order_id' => ['required', 'integer'],
             ...$this->entryDateRules('date'),
         ]);
 
@@ -127,6 +163,7 @@ new #[Title('Daily Production')] class extends Component {
             $saved = $this->withSubmissionGuard('production-entry', fn () => $service->saveDailyEntries(
                 $this->date,
                 $this->production_unit_id,
+                $this->sales_order_id,
                 $this->rows,
                 auth()->id(),
             ));
@@ -140,21 +177,59 @@ new #[Title('Daily Production')] class extends Component {
             return;
         }
 
-        $this->loadRows();
+        // Blank the form for the next entry rather than reopening what was just saved —
+        // date & unit carry over since the next entry is usually the same shift, but the
+        // order and rows reset so a stale selection can't bleed into the next order.
+        $this->sales_order_id = null;
+        session()->forget('daily_entry.order_id');
+        $this->rows = [$this->emptyRow()];
         $this->notify("Production saved — {$saved} row(s) recorded.");
+    }
+
+    /**
+     * Orders an operator can enter against the selected unit:
+     * - assigned to that unit, or
+     * - sewing-sub (cutting / other in-house stages run on own units before the sub factory).
+     */
+    public function ordersForSelectedUnit()
+    {
+        if (! $this->production_unit_id) {
+            return collect();
+        }
+
+        $unit = ProductionUnit::query()->find($this->production_unit_id);
+        if (! $unit) {
+            return collect();
+        }
+
+        return SalesOrder::with('buyer')
+            ->inProgress()
+            ->where(function ($q) use ($unit) {
+                $q->where('production_unit_id', $unit->id);
+                if ($unit->type === 'own') {
+                    $q->orWhere('modality', 'sewing_sub');
+                }
+            })
+            ->orderBy('order_no')
+            ->get();
     }
 
     public function with(): array
     {
-        $items = SalesOrderItem::query()
-            ->with(['order.buyer', 'style'])
-            ->whereHas('order', fn ($q) => $q->inProgress())
-            ->get()
-            ->sortBy(fn ($i) => [$i->order->order_no, $i->style->style_no])
-            ->values();
+        $orders = $this->ordersForSelectedUnit();
+
+        $items = $this->sales_order_id
+            ? SalesOrderItem::query()
+                ->with(['order', 'style'])
+                ->where('sales_order_id', $this->sales_order_id)
+                ->get()
+                ->sortBy(fn ($i) => $i->style->style_no)
+                ->values()
+            : collect();
 
         return [
             'units' => ProductionUnit::active()->orderBy('type')->orderBy('name')->get(),
+            'orders' => $orders,
             'orderItems' => $items,
             'itemsById' => $items->keyBy('id'),
             'stages' => ProductionStage::active()->ordered()->get(),
@@ -166,7 +241,7 @@ new #[Title('Daily Production')] class extends Component {
 <div class="flex flex-col gap-6">
     <div>
         <flux:heading size="xl">Daily Production</flux:heading>
-        <flux:subheading>Enter today's output per order, style and process. Re-open the same date &amp; unit to correct earlier entries.</flux:subheading>
+        <flux:subheading>Pick a date, unit and order, then enter output per style and process. Re-open the same date, unit &amp; order to correct earlier entries.</flux:subheading>
     </div>
 
     <form wire:submit="save" class="flex flex-col gap-6">
@@ -186,77 +261,157 @@ new #[Title('Daily Production')] class extends Component {
                     </flux:select>
                     <flux:error name="production_unit_id" />
                 </flux:field>
+                <flux:field>
+                    <flux:label>Order</flux:label>
+                    <flux:select wire:key="order-for-unit-{{ $production_unit_id }}" wire:model.live="sales_order_id">
+                        <flux:select.option value="">Select order…</flux:select.option>
+                        @foreach ($orders as $order)
+                            <flux:select.option value="{{ $order->id }}">{{ $order->order_no }} · {{ $order->buyerLabel() }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    <flux:error name="sales_order_id" />
+                </flux:field>
             </div>
         </flux:card>
 
         <flux:card class="flex flex-col gap-4">
             <flux:heading size="sm">Production Rows</flux:heading>
 
-            <div class="overflow-x-auto" wire:loading.class="opacity-50" wire:target="date, production_unit_id">
-                <table class="w-full min-w-[720px] text-sm">
-                    <thead>
-                        <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
-                            <th class="py-2 pr-2">Order / Style</th>
-                            <th class="py-2 pr-2">Process</th>
-                            <th class="py-2 pr-2 text-right">Good</th>
-                            <th class="py-2 pr-2 text-right">Reject</th>
-                            <th class="py-2 pr-2 text-right">Missing</th>
-                            <th class="py-2 pr-2">Remarks</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($rows as $i => $row)
-                            <tr wire:key="row-{{ $i }}" class="border-b border-zinc-100 dark:border-zinc-800">
-                                <td class="py-2 pr-2 min-w-56">
-                                    <flux:select wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm">
-                                        <flux:select.option value="">Select order / style…</flux:select.option>
-                                        @foreach ($orderItems as $item)
-                                            <flux:select.option value="{{ $item->id }}">{{ $item->order->order_no }} · {{ $item->style->style_no }} {{ $item->description }}</flux:select.option>
-                                        @endforeach
-                                    </flux:select>
-                                </td>
-                                <td class="py-2 pr-2 min-w-40">
-                                    <flux:select wire:model="rows.{{ $i }}.production_stage_id" size="sm">
-                                        <flux:select.option value="">Select process…</flux:select.option>
-                                        @foreach ($this->stagesForRow($row, $stages, $itemsById) as $stage)
-                                            <flux:select.option value="{{ $stage->id }}">{{ $stage->name }}</flux:select.option>
-                                        @endforeach
-                                    </flux:select>
-                                </td>
-                                <td class="py-2 pr-2 min-w-20">
+            @if (! $sales_order_id)
+                <flux:text class="text-zinc-500">Select an order above to enter production rows.</flux:text>
+            @else
+            <div wire:loading.class="opacity-50" wire:target="date, production_unit_id, sales_order_id">
+                {{-- Mobile: one stacked card per row --}}
+                <div class="flex flex-col gap-3 sm:hidden">
+                    @foreach ($rows as $i => $row)
+                        <div wire:key="mrow-{{ $i }}" class="flex flex-col gap-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-700">
+                            <div class="flex items-start justify-between gap-2">
+                                <span class="text-xs font-medium text-zinc-500">Row {{ $i + 1 }}</span>
+                                <flux:button size="sm" variant="ghost" icon="x-mark" type="button" wire:click="removeRow({{ $i }})" aria-label="Remove row" />
+                            </div>
+
+                            <flux:field>
+                                <flux:label>Style</flux:label>
+                                <flux:select wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm">
+                                    <flux:select.option value="">Select style…</flux:select.option>
+                                    @foreach ($orderItems as $item)
+                                        <flux:select.option value="{{ $item->id }}">{{ $item->style->style_no }} {{ $item->description }}</flux:select.option>
+                                    @endforeach
+                                </flux:select>
+                            </flux:field>
+
+                            <flux:field>
+                                <flux:label>Process</flux:label>
+                                <flux:select wire:model="rows.{{ $i }}.production_stage_id" size="sm">
+                                    <flux:select.option value="">Select process…</flux:select.option>
+                                    @foreach ($this->stagesForRow($i, $row, $stages, $itemsById) as $stage)
+                                        <flux:select.option value="{{ $stage->id }}">{{ $stage->name }}</flux:select.option>
+                                    @endforeach
+                                </flux:select>
+                            </flux:field>
+
+                            <div class="grid grid-cols-3 gap-2">
+                                <flux:field>
+                                    <flux:label>Good</flux:label>
                                     <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.good_qty" class="text-right" />
-                                </td>
-                                <td class="py-2 pr-2 min-w-20">
+                                </flux:field>
+                                <flux:field>
+                                    <flux:label>Reject</flux:label>
                                     <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.reject_qty" class="text-right" />
-                                </td>
-                                <td class="py-2 pr-2 min-w-20">
+                                </flux:field>
+                                <flux:field>
+                                    <flux:label>Missing</flux:label>
                                     <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.missing_qty" class="text-right" />
-                                </td>
-                                <td class="py-2 pr-2 min-w-36">
-                                    <flux:input size="sm" wire:model="rows.{{ $i }}.remarks" />
-                                </td>
-                                <td class="py-2">
-                                    <flux:button size="sm" variant="ghost" icon="x-mark" type="button" wire:click="removeRow({{ $i }})" aria-label="Remove row" />
-                                </td>
+                                </flux:field>
+                            </div>
+
+                            <flux:field>
+                                <flux:label>Remarks</flux:label>
+                                <flux:input size="sm" wire:model="rows.{{ $i }}.remarks" />
+                            </flux:field>
+                        </div>
+                    @endforeach
+
+                    <div class="flex items-center justify-between rounded-lg bg-zinc-50 p-3 text-sm font-medium dark:bg-zinc-800">
+                        <span>Total (pcs)</span>
+                        <span class="flex gap-3 tabular-nums">
+                            <span>G {{ number_format($this->totals['good']) }}</span>
+                            <span>R {{ number_format($this->totals['reject']) }}</span>
+                            <span>M {{ number_format($this->totals['missing']) }}</span>
+                        </span>
+                    </div>
+                </div>
+
+                {{-- Tablet/desktop: table --}}
+                <div class="hidden overflow-x-auto sm:block">
+                    <table class="w-full min-w-[720px] text-sm">
+                        <thead>
+                            <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
+                                <th class="py-2 pr-2">Style</th>
+                                <th class="py-2 pr-2">Process</th>
+                                <th class="py-2 pr-2 text-right">Good</th>
+                                <th class="py-2 pr-2 text-right">Reject</th>
+                                <th class="py-2 pr-2 text-right">Missing</th>
+                                <th class="py-2 pr-2">Remarks</th>
+                                <th></th>
                             </tr>
-                        @endforeach
-                    </tbody>
-                    <tfoot>
-                        <tr class="font-medium">
-                            <td colspan="2" class="py-2 pr-2">Total (pcs)</td>
-                            <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['good']) }}</td>
-                            <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['reject']) }}</td>
-                            <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['missing']) }}</td>
-                            <td colspan="2"></td>
-                        </tr>
-                    </tfoot>
-                </table>
+                        </thead>
+                        <tbody>
+                            @foreach ($rows as $i => $row)
+                                <tr wire:key="row-{{ $i }}" class="border-b border-zinc-100 dark:border-zinc-800">
+                                    <td class="py-2 pr-2 min-w-48">
+                                        <flux:select wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm">
+                                            <flux:select.option value="">Select style…</flux:select.option>
+                                            @foreach ($orderItems as $item)
+                                                <flux:select.option value="{{ $item->id }}">{{ $item->style->style_no }} {{ $item->description }}</flux:select.option>
+                                            @endforeach
+                                        </flux:select>
+                                    </td>
+                                    <td class="py-2 pr-2 min-w-40">
+                                        <flux:select wire:model="rows.{{ $i }}.production_stage_id" size="sm">
+                                            <flux:select.option value="">Select process…</flux:select.option>
+                                            @foreach ($this->stagesForRow($i, $row, $stages, $itemsById) as $stage)
+                                                <flux:select.option value="{{ $stage->id }}">{{ $stage->name }}</flux:select.option>
+                                            @endforeach
+                                        </flux:select>
+                                    </td>
+                                    <td class="py-2 pr-2 min-w-20">
+                                        <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.good_qty" class="text-right" />
+                                    </td>
+                                    <td class="py-2 pr-2 min-w-20">
+                                        <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.reject_qty" class="text-right" />
+                                    </td>
+                                    <td class="py-2 pr-2 min-w-20">
+                                        <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.missing_qty" class="text-right" />
+                                    </td>
+                                    <td class="py-2 pr-2 min-w-36">
+                                        <flux:input size="sm" wire:model="rows.{{ $i }}.remarks" />
+                                    </td>
+                                    <td class="py-2">
+                                        <flux:button size="sm" variant="ghost" icon="x-mark" type="button" wire:click="removeRow({{ $i }})" aria-label="Remove row" />
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                        <tfoot>
+                            <tr class="font-medium">
+                                <td colspan="2" class="py-2 pr-2">Total (pcs)</td>
+                                <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['good']) }}</td>
+                                <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['reject']) }}</td>
+                                <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['missing']) }}</td>
+                                <td colspan="2"></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
             </div>
+            @endif
 
             <flux:error name="rows" />
 
-            <flux:button type="button" variant="ghost" icon="plus" wire:click="addRow" class="self-start">Add Row</flux:button>
+            @if ($sales_order_id)
+                <flux:button type="button" variant="ghost" icon="plus" wire:click="addRow" class="w-full sm:w-auto sm:self-start">Add Row</flux:button>
+            @endif
         </flux:card>
 
         <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
