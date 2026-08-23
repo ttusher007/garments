@@ -55,7 +55,7 @@ new #[Title('Delivery Challan')] class extends Component {
             return;
         }
 
-        $order = SalesOrder::with('items.style')->find($this->sales_order_id);
+        $order = SalesOrder::with('items.style', 'items.color')->find($this->sales_order_id);
         if (! $order) {
             $this->lines = [];
 
@@ -69,7 +69,7 @@ new #[Title('Delivery Challan')] class extends Component {
 
         $this->lines = $order->items->map(fn ($item) => [
             'sales_order_item_id' => $item->id,
-            'label' => "{$item->style->style_no} — {$item->description}",
+            'label' => "{$item->style->style_no} — {$item->description}".($item->color ? " ({$item->color->name})" : ''),
             'shippable' => $service->shippableQty($item->id, $this->challanId),
             'qty' => isset($saved[$item->id]) ? (string) $saved[$item->id]->qty : '',
             'cartons' => isset($saved[$item->id]) && $saved[$item->id]->cartons ? (string) $saved[$item->id]->cartons : '',

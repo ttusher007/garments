@@ -66,7 +66,7 @@
                     @can('export-docs.manage')
                         <flux:navlist.group heading="Export Documents" expandable :expanded="request()->routeIs('export-docs.*')">
                             <flux:navlist.item href="{{ route('export-docs.invoices') }}" :current="request()->routeIs('export-docs.invoices*')" wire:navigate>Commercial Invoices</flux:navlist.item>
-                            <flux:navlist.item href="{{ route('export-docs.manage') }}" :current="request()->routeIs('export-docs.manage')" wire:navigate>Letters of Credit</flux:navlist.item>
+                            <flux:navlist.item href="{{ route('export-docs.manage') }}" :current="request()->routeIs('export-docs.manage')" wire:navigate>LC/TT</flux:navlist.item>
                         </flux:navlist.group>
                     @endcan
 

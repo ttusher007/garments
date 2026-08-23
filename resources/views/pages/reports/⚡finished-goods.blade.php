@@ -44,12 +44,13 @@ new #[Title('Finished Goods Stock')] class extends Component {
 
     <flux:card>
         <div class="overflow-x-auto">
-            <table class="w-full min-w-[640px] text-sm">
+            <table class="w-full min-w-[720px] text-sm">
                 <thead>
                     <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
                         <th class="py-2 pr-2">Order</th>
                         <th class="py-2 pr-2">Buyer</th>
                         <th class="py-2 pr-2">Style / Item</th>
+                        <th class="py-2 pr-2">Color</th>
                         <th class="py-2 pr-2 text-right">Order Qty</th>
                         <th class="py-2 pr-2 text-right">Packed</th>
                         <th class="py-2 pr-2 text-right">Shipped</th>
@@ -62,6 +63,7 @@ new #[Title('Finished Goods Stock')] class extends Component {
                             <td class="py-2 pr-2 font-medium text-zinc-800 dark:text-white">{{ $row->order_no }}</td>
                             <td class="py-2 pr-2">{{ $row->buyer_name }}</td>
                             <td class="py-2 pr-2">{{ $row->style_no }} — {{ $row->description }}</td>
+                            <td class="py-2 pr-2">{{ $row->color_name ?? '—' }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($row->order_qty) }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($row->packed_qty) }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($row->shipped_qty) }}</td>
@@ -69,14 +71,14 @@ new #[Title('Finished Goods Stock')] class extends Component {
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-4 text-center text-zinc-500">No order items found.</td>
+                            <td colspan="8" class="py-4 text-center text-zinc-500">No order items found.</td>
                         </tr>
                     @endforelse
                 </tbody>
                 @if ($rows->isNotEmpty())
                     <tfoot>
                         <tr class="font-medium">
-                            <td colspan="4" class="py-2 pr-2 text-right">Total</td>
+                            <td colspan="5" class="py-2 pr-2 text-right">Total</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($rows->sum('packed_qty')) }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($rows->sum('shipped_qty')) }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($rows->sum('fg_stock')) }}</td>

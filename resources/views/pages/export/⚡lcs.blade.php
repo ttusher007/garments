@@ -9,7 +9,7 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 use Livewire\WithPagination;
 
-new #[Title('Letters of Credit')] class extends Component {
+new #[Title('LC/TT')] class extends Component {
     use AuthorizesAccess, InteractsWithToasts, WithPagination;
 
     public string $search = '';
@@ -86,7 +86,7 @@ new #[Title('Letters of Credit')] class extends Component {
         Lc::updateOrCreate(['id' => $this->editingId], $data);
 
         $this->showModal = false;
-        $this->notify($this->editingId ? 'LC updated.' : 'LC created.');
+        $this->notify($this->editingId ? 'LC/TT updated.' : 'LC/TT created.');
     }
 
     public function delete(int $id): void
@@ -94,13 +94,13 @@ new #[Title('Letters of Credit')] class extends Component {
         $lc = Lc::withCount(['salesOrders', 'invoices'])->findOrFail($id);
 
         if ($lc->sales_orders_count > 0 || $lc->invoices_count > 0) {
-            $this->notify('This LC is linked to orders or invoices. Mark it Closed or Cancelled instead.', 'error');
+            $this->notify('This LC/TT is linked to orders or invoices. Mark it Closed or Cancelled instead.', 'error');
 
             return;
         }
 
         $lc->delete();
-        $this->notify('LC deleted.');
+        $this->notify('LC/TT deleted.');
     }
 
     public function closeModal(): void
@@ -127,17 +127,17 @@ new #[Title('Letters of Credit')] class extends Component {
 
 <div class="flex flex-col gap-6">
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <flux:heading size="xl">Letters of Credit</flux:heading>
-        <flux:button variant="primary" icon="plus" wire:click="create" class="w-full sm:w-auto">Add LC</flux:button>
+        <flux:heading size="xl">LC/TT</flux:heading>
+        <flux:button variant="primary" icon="plus" wire:click="create" class="w-full sm:w-auto">Add LC/TT</flux:button>
     </div>
 
-    <flux:input wire:model.live.debounce.300ms="search" placeholder="Search LC #, buyer…" icon="magnifying-glass" class="max-w-sm" />
+    <flux:input wire:model.live.debounce.300ms="search" placeholder="Search LC/TT #, buyer…" icon="magnifying-glass" class="max-w-sm" />
 
     <flux:table :paginate="$lcs">
         <flux:table.columns>
-            <flux:table.column>LC #</flux:table.column>
+            <flux:table.column>LC/TT #</flux:table.column>
             <flux:table.column>Buyer</flux:table.column>
-            <flux:table.column>LC Date</flux:table.column>
+            <flux:table.column>LC/TT Date</flux:table.column>
             <flux:table.column>Expiry</flux:table.column>
             <flux:table.column class="text-right">Amount (US$)</flux:table.column>
             <flux:table.column class="text-right">Invoiced (US$)</flux:table.column>
@@ -164,13 +164,13 @@ new #[Title('Letters of Credit')] class extends Component {
                     <flux:table.cell>
                         <div class="flex justify-end gap-2">
                             <flux:button size="sm" variant="ghost" icon="pencil" wire:click="edit({{ $lc->id }})" aria-label="Edit" />
-                            <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $lc->id }})" wire:confirm="Delete this LC?" aria-label="Delete" />
+                            <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $lc->id }})" wire:confirm="Delete this LC/TT?" aria-label="Delete" />
                         </div>
                     </flux:table.cell>
                 </flux:table.row>
             @empty
                 <flux:table.row>
-                    <flux:table.cell colspan="8" class="text-center text-zinc-500">No LCs found.</flux:table.cell>
+                    <flux:table.cell colspan="8" class="text-center text-zinc-500">No LC/TT records found.</flux:table.cell>
                 </flux:table.row>
             @endforelse
         </flux:table.rows>
@@ -178,11 +178,11 @@ new #[Title('Letters of Credit')] class extends Component {
 
     <flux:modal wire:model="showModal" class="w-full max-w-lg">
         <form wire:submit="save" class="flex flex-col gap-4">
-            <flux:heading size="lg">{{ $editingId ? 'Edit LC' : 'Add LC' }}</flux:heading>
+            <flux:heading size="lg">{{ $editingId ? 'Edit LC/TT' : 'Add LC/TT' }}</flux:heading>
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <flux:field>
-                    <flux:label>LC #</flux:label>
+                    <flux:label>LC/TT #</flux:label>
                     <flux:input wire:model="lc_no" />
                     <flux:error name="lc_no" />
                 </flux:field>
@@ -197,7 +197,7 @@ new #[Title('Letters of Credit')] class extends Component {
                     <flux:error name="buyer_id" />
                 </flux:field>
                 <flux:field>
-                    <flux:label>LC Date</flux:label>
+                    <flux:label>LC/TT Date</flux:label>
                     <flux:input type="date" wire:model="lc_date" />
                     <flux:error name="lc_date" />
                 </flux:field>

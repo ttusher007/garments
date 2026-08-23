@@ -187,9 +187,9 @@ new #[Title('Commercial Invoice')] class extends Component {
                     <flux:error name="buyer_id" />
                 </flux:field>
                 <flux:field>
-                    <flux:label>LC (optional)</flux:label>
+                    <flux:label>LC/TT (optional)</flux:label>
                     <flux:select wire:model="lc_id">
-                        <flux:select.option value="">— No LC —</flux:select.option>
+                        <flux:select.option value="">— No LC/TT —</flux:select.option>
                         @foreach ($lcs as $lc)
                             <flux:select.option value="{{ $lc->id }}">{{ $lc->lc_no }}</flux:select.option>
                         @endforeach

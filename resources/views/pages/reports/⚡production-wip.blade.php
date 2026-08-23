@@ -55,6 +55,9 @@ new #[Title('Order WIP')] class extends Component {
             <flux:card class="flex flex-col gap-3">
                 <flux:heading size="sm">
                     {{ $itemWip['item']->style->style_no }} — {{ $itemWip['item']->description }}
+                    @if ($itemWip['item']->color)
+                        <flux:badge size="sm" class="align-middle">{{ $itemWip['item']->color->name }}</flux:badge>
+                    @endif
                     <span class="font-normal text-zinc-500">(Order qty: {{ number_format($itemWip['item']->order_qty) }} pcs)</span>
                 </flux:heading>
 

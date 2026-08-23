@@ -13,7 +13,7 @@ new #[Title('Print Challan')] class extends Component {
     public function mount(DeliveryChallan $deliveryChallan): void
     {
         $this->authorizePage('delivery-challans.manage');
-        $this->deliveryChallan = $deliveryChallan->load(['salesOrder.buyer', 'buyer', 'items.orderItem.style', 'creator']);
+        $this->deliveryChallan = $deliveryChallan->load(['salesOrder.buyer', 'buyer', 'items.orderItem.style', 'items.orderItem.color', 'creator']);
     }
 };
 ?>
@@ -52,6 +52,7 @@ new #[Title('Print Challan')] class extends Component {
                     <th class="py-2 pr-2">#</th>
                     <th class="py-2 pr-2">Style</th>
                     <th class="py-2 pr-2">Description</th>
+                    <th class="py-2 pr-2">Color</th>
                     <th class="py-2 pr-2 text-right">Cartons</th>
                     <th class="py-2 text-right">Qty (pcs)</th>
                 </tr>
@@ -62,6 +63,7 @@ new #[Title('Print Challan')] class extends Component {
                         <td class="py-2 pr-2">{{ $loop->iteration }}</td>
                         <td class="py-2 pr-2 font-medium">{{ $line->orderItem->style->style_no }}</td>
                         <td class="py-2 pr-2">{{ $line->orderItem->description }}</td>
+                        <td class="py-2 pr-2">{{ $line->orderItem->color?->name ?? '—' }}</td>
                         <td class="py-2 pr-2 text-right tabular-nums">{{ $line->cartons ? number_format($line->cartons) : '—' }}</td>
                         <td class="py-2 text-right tabular-nums">{{ number_format($line->qty) }}</td>
                     </tr>
@@ -69,7 +71,7 @@ new #[Title('Print Challan')] class extends Component {
             </tbody>
             <tfoot>
                 <tr class="border-t-2 border-zinc-800 font-semibold dark:border-zinc-200">
-                    <td colspan="3" class="py-2 pr-2 text-right">Total</td>
+                    <td colspan="4" class="py-2 pr-2 text-right">Total</td>
                     <td class="py-2 pr-2 text-right tabular-nums">{{ $deliveryChallan->items->sum('cartons') ? number_format($deliveryChallan->items->sum('cartons')) : '—' }}</td>
                     <td class="py-2 text-right tabular-nums">{{ number_format($deliveryChallan->totalQty()) }}</td>
                 </tr>

@@ -3,6 +3,7 @@
 use App\Exceptions\DuplicateSubmissionException;
 use App\Livewire\Concerns\AuthorizesAccess;
 use App\Livewire\Concerns\PreventsDoubleSubmission;
+use App\Models\Color;
 use App\Models\ProductionEntry;
 use App\Models\ProductionUnit;
 use App\Models\SalesOrder;
@@ -29,7 +30,7 @@ new #[Title('Sales Order')] class extends Component {
     public ?string $usd_rate = null;
     public ?string $remarks = null;
 
-    /** @var array<int, array{id:?int, style_id:?int, description:string, order_qty:string, unit_price:string}> */
+    /** @var array<int, array{id:?int, style_id:?int, color_id:?int, description:string, order_qty:string, unit_price:string}> */
     public array $items = [];
 
     public function mount(?SalesOrder $salesOrder = null): void
@@ -55,6 +56,7 @@ new #[Title('Sales Order')] class extends Component {
             $this->items = $salesOrder->items->map(fn ($i) => [
                 'id' => $i->id,
                 'style_id' => $i->style_id,
+                'color_id' => $i->color_id,
                 'description' => $i->description,
                 'order_qty' => (string) $i->order_qty,
                 'unit_price' => (string) (float) $i->unit_price,
@@ -66,7 +68,7 @@ new #[Title('Sales Order')] class extends Component {
 
     private function emptyItem(): array
     {
-        return ['id' => null, 'style_id' => null, 'description' => '', 'order_qty' => '', 'unit_price' => ''];
+        return ['id' => null, 'style_id' => null, 'color_id' => null, 'description' => '', 'order_qty' => '', 'unit_price' => ''];
     }
 
     public function addItem(): void
@@ -97,11 +99,21 @@ new #[Title('Sales Order')] class extends Component {
             $this->buyer_id = null;
             $this->lc_id = null;
         }
+        $this->clearItemStyles();
     }
 
     public function updatedBuyerId(): void
     {
         $this->lc_id = null;
+        // Style options are buyer-scoped — drop picks that won't appear in the new list.
+        $this->clearItemStyles();
+    }
+
+    private function clearItemStyles(): void
+    {
+        foreach ($this->items as $i => $item) {
+            $this->items[$i]['style_id'] = null;
+        }
     }
 
     public function updatedModality(): void
@@ -115,14 +127,50 @@ new #[Title('Sales Order')] class extends Component {
 
     public function updated($property): void
     {
-        // Auto-fill the item description from the chosen style.
+        // Auto-fill the item description from the chosen style; clear color so a
+        // previous style's color can't linger as a duplicate against the new style.
         if (preg_match('/^items\.(\d+)\.style_id$/', (string) $property, $m)) {
             $i = (int) $m[1];
+            $this->items[$i]['color_id'] = null;
             $style = $this->items[$i]['style_id'] ? Style::find($this->items[$i]['style_id']) : null;
             if ($style && trim($this->items[$i]['description']) === '') {
                 $this->items[$i]['description'] = $style->name;
             }
         }
+    }
+
+    /**
+     * Colors still available for a line: hide any color (including "no color") already
+     * taken by another line with the same style on this order.
+     */
+    public function colorsForRow(int $index, array $row, $colors)
+    {
+        $styleId = $row['style_id'] ?? null;
+        if (! $styleId) {
+            return $colors;
+        }
+
+        $usedColorIds = collect($this->items)
+            ->except($index)
+            ->filter(fn ($other) => (int) ($other['style_id'] ?? 0) === (int) $styleId)
+            ->map(fn ($other) => ($other['color_id'] ?? null) ? (int) $other['color_id'] : 0)
+            ->all();
+
+        return $colors->reject(fn ($c) => in_array((int) $c->id, $usedColorIds, true));
+    }
+
+    /** Whether another line already claims this style with no color. */
+    public function noColorTakenForRow(int $index, array $row): bool
+    {
+        $styleId = $row['style_id'] ?? null;
+        if (! $styleId) {
+            return false;
+        }
+
+        return collect($this->items)
+            ->except($index)
+            ->contains(fn ($other) => (int) ($other['style_id'] ?? 0) === (int) $styleId
+                && empty($other['color_id'] ?? null));
     }
 
     public function getTotalsProperty(): array
@@ -153,20 +201,32 @@ new #[Title('Sales Order')] class extends Component {
             'usd_rate' => ['nullable', 'numeric', 'gt:0'],
             'remarks' => ['nullable', 'string', 'max:255'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.style_id' => ['required', 'integer', Rule::exists('styles', 'id')],
+            'items.*.style_id' => [
+                'required',
+                'integer',
+                Rule::exists('styles', 'id')->where(function ($q) {
+                    if ($this->order_type === 'stock') {
+                        $q->whereNull('buyer_id');
+                    } else {
+                        $q->where('buyer_id', $this->buyer_id);
+                    }
+                }),
+            ],
+            'items.*.color_id' => ['nullable', 'integer', Rule::exists('colors', 'id')],
             'items.*.description' => ['required', 'string', 'max:255'],
             'items.*.order_qty' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
         ], [], [
             'items.*.style_id' => 'style',
+            'items.*.color_id' => 'color',
             'items.*.description' => 'description',
             'items.*.order_qty' => 'quantity',
             'items.*.unit_price' => 'unit price',
         ]);
 
-        $styleIds = array_column($this->items, 'style_id');
-        if (count($styleIds) !== count(array_unique($styleIds))) {
-            $this->addError('items', 'The same style appears on more than one line. Combine them into one line.');
+        $styleColorKeys = array_map(fn ($i) => $i['style_id'].':'.($i['color_id'] ?? 0), $this->items);
+        if (count($styleColorKeys) !== count(array_unique($styleColorKeys))) {
+            $this->addError('items', 'The same style and color appears on more than one line. Combine them into one line.');
 
             return;
         }
@@ -206,6 +266,7 @@ new #[Title('Sales Order')] class extends Component {
                         ['id' => $itemId],
                         [
                             'style_id' => $item['style_id'],
+                            'color_id' => $item['color_id'] ?? null,
                             'description' => trim($item['description']),
                             'order_qty' => (int) $item['order_qty'],
                             'unit_price' => $item['unit_price'],
@@ -238,6 +299,22 @@ new #[Title('Sales Order')] class extends Component {
         return $this->redirect(route('sales-orders.manage'), navigate: true);
     }
 
+    /** Active styles for the current order: this buyer's catalogue, or own-brand (no buyer) for stock. */
+    public function stylesForOrder()
+    {
+        $query = Style::active()->orderBy('style_no');
+
+        if ($this->order_type === 'stock') {
+            return $query->whereNull('buyer_id')->get(['id', 'style_no', 'name']);
+        }
+
+        if (! $this->buyer_id) {
+            return collect();
+        }
+
+        return $query->where('buyer_id', $this->buyer_id)->get(['id', 'style_no', 'name']);
+    }
+
     public function with(): array
     {
         return [
@@ -246,7 +323,8 @@ new #[Title('Sales Order')] class extends Component {
                 ->where('type', $this->modality === 'own' ? 'own' : 'subcontract')
                 ->orderBy('name')
                 ->get(['id', 'name']),
-            'styles' => Style::active()->orderBy('style_no')->get(['id', 'style_no', 'name']),
+            'styles' => $this->stylesForOrder(),
+            'colors' => Color::active()->orderBy('name')->get(['id', 'name']),
             'lcs' => $this->buyer_id
                 ? \App\Models\Lc::open()->where('buyer_id', $this->buyer_id)->orderBy('lc_no')->get(['id', 'lc_no'])
                 : collect(),
@@ -287,9 +365,9 @@ new #[Title('Sales Order')] class extends Component {
                         <flux:error name="buyer_id" />
                     </flux:field>
                     <flux:field>
-                        <flux:label>LC (optional)</flux:label>
+                        <flux:label>LC/TT (optional)</flux:label>
                         <flux:select wire:model="lc_id">
-                            <flux:select.option value="">— No LC —</flux:select.option>
+                            <flux:select.option value="">— No LC/TT —</flux:select.option>
                             @foreach ($lcs as $lc)
                                 <flux:select.option value="{{ $lc->id }}">{{ $lc->lc_no }}</flux:select.option>
                             @endforeach
@@ -359,10 +437,11 @@ new #[Title('Sales Order')] class extends Component {
             <flux:heading size="sm">Order Items</flux:heading>
 
             <div class="overflow-x-auto">
-                <table class="w-full min-w-[640px] text-sm">
+                <table class="w-full min-w-[760px] text-sm">
                     <thead>
                         <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
                             <th class="py-2 pr-2">Style</th>
+                            <th class="py-2 pr-2">Color</th>
                             <th class="py-2 pr-2">Description</th>
                             <th class="py-2 pr-2 text-right">Qty (pcs)</th>
                             <th class="py-2 pr-2 text-right">Unit Price (US$)</th>
@@ -374,10 +453,20 @@ new #[Title('Sales Order')] class extends Component {
                         @foreach ($items as $i => $item)
                             <tr wire:key="item-{{ $i }}" class="border-b border-zinc-100 dark:border-zinc-800">
                                 <td class="py-2 pr-2 min-w-44">
-                                    <flux:select wire:model.live="items.{{ $i }}.style_id" size="sm">
-                                        <flux:select.option value="">Select style…</flux:select.option>
+                                    <flux:select wire:key="style-{{ $buyer_id }}-{{ $i }}" wire:model.live="items.{{ $i }}.style_id" size="sm">
+                                        <flux:select.option value="">{{ $order_type === 'buyer' && ! $buyer_id ? 'Select buyer first…' : 'Select style…' }}</flux:select.option>
                                         @foreach ($styles as $s)
                                             <flux:select.option value="{{ $s->id }}">{{ $s->style_no }} — {{ $s->name }}</flux:select.option>
+                                        @endforeach
+                                    </flux:select>
+                                </td>
+                                <td class="py-2 pr-2 min-w-32">
+                                    <flux:select wire:key="color-{{ $item['style_id'] }}-{{ $i }}" wire:model.live="items.{{ $i }}.color_id" size="sm">
+                                        @unless ($this->noColorTakenForRow($i, $item))
+                                            <flux:select.option value="">— No color —</flux:select.option>
+                                        @endunless
+                                        @foreach ($this->colorsForRow($i, $item, $colors) as $c)
+                                            <flux:select.option value="{{ $c->id }}">{{ $c->name }}</flux:select.option>
                                         @endforeach
                                     </flux:select>
                                 </td>
@@ -401,7 +490,7 @@ new #[Title('Sales Order')] class extends Component {
                     </tbody>
                     <tfoot>
                         <tr class="font-medium">
-                            <td colspan="2" class="py-2 pr-2">Total</td>
+                            <td colspan="3" class="py-2 pr-2">Total</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['qty']) }}</td>
                             <td></td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['value'], 2) }}</td>

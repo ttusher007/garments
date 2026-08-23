@@ -21,7 +21,7 @@ new #[Title('Daily Production')] class extends Component {
     public ?int $production_unit_id = null;
     public ?int $sales_order_id = null;
 
-    /** @var array<int, array{sales_order_item_id:?int, production_stage_id:?int, good_qty:string, reject_qty:string, missing_qty:string, remarks:?string}> */
+    /** @var array<int, array{style_id:?int, sales_order_item_id:?int, production_stage_id:?int, good_qty:string, reject_qty:string, missing_qty:string, remarks:?string}> */
     public array $rows = [];
 
     public function mount(): void
@@ -76,10 +76,12 @@ new #[Title('Daily Production')] class extends Component {
             ->where('production_unit_id', $this->production_unit_id)
             ->whereDate('date', $this->date)
             ->whereHas('item', fn ($q) => $q->where('sales_order_id', $this->sales_order_id))
+            ->with('item')
             ->orderBy('id')
             ->get();
 
         $this->rows = $existing->map(fn ($e) => [
+            'style_id' => $e->item?->style_id,
             'sales_order_item_id' => $e->sales_order_item_id,
             'production_stage_id' => $e->production_stage_id,
             'good_qty' => (string) $e->good_qty,
@@ -89,9 +91,35 @@ new #[Title('Daily Production')] class extends Component {
         ])->all() ?: [$this->emptyRow()];
     }
 
+    /** Distinct styles on the selected order, in the order their items appear. */
+    public function stylesForOrder($orderItems)
+    {
+        return $orderItems->pluck('style')->unique('id')->values();
+    }
+
+    /** Color choices for a row's chosen style — excludes colors another row already uses, so the same style+color can't be picked twice on one entry form. */
+    public function colorsForRow(int $index, ?int $styleId, $orderItems)
+    {
+        $usedItemIds = collect($this->rows)
+            ->except($index)
+            ->pluck('sales_order_item_id')
+            ->filter()
+            ->all();
+
+        return $orderItems->where('style_id', $styleId)
+            ->reject(fn ($item) => in_array($item->id, $usedItemIds))
+            ->values();
+    }
+
+    /** Color dropdown label for one order item — falls back to the item's own description when it carries no color. */
+    public function colorLabel(SalesOrderItem $item): string
+    {
+        return $item->color?->name ?? 'No color';
+    }
+
     private function emptyRow(): array
     {
-        return ['sales_order_item_id' => null, 'production_stage_id' => null, 'good_qty' => '', 'reject_qty' => '', 'missing_qty' => '', 'remarks' => null];
+        return ['style_id' => null, 'sales_order_item_id' => null, 'production_stage_id' => null, 'good_qty' => '', 'reject_qty' => '', 'missing_qty' => '', 'remarks' => null];
     }
 
     public function addRow(): void
@@ -108,9 +136,18 @@ new #[Title('Daily Production')] class extends Component {
         $this->rows = array_values($this->rows);
     }
 
-    /** Clear the picked process whenever its row's style changes so a stale, possibly duplicate, process can't linger. */
+    /**
+     * Clear whatever depends on a row's changed field: picking a style invalidates its color
+     * and process; picking a color (the actual sales_order_item_id) invalidates just the
+     * process, since a different color may already use the process another row picked.
+     */
     public function updated($property): void
     {
+        if (preg_match('/^rows\.(\d+)\.style_id$/', $property, $m)) {
+            $this->rows[(int) $m[1]]['sales_order_item_id'] = null;
+            $this->rows[(int) $m[1]]['production_stage_id'] = null;
+        }
+
         if (preg_match('/^rows\.(\d+)\.sales_order_item_id$/', $property, $m)) {
             $this->rows[(int) $m[1]]['production_stage_id'] = null;
         }
@@ -220,10 +257,10 @@ new #[Title('Daily Production')] class extends Component {
 
         $items = $this->sales_order_id
             ? SalesOrderItem::query()
-                ->with(['order', 'style'])
+                ->with(['order', 'style', 'color'])
                 ->where('sales_order_id', $this->sales_order_id)
                 ->get()
-                ->sortBy(fn ($i) => $i->style->style_no)
+                ->sortBy(fn ($i) => [$i->style->style_no, $i->color?->name])
                 ->values()
             : collect();
 
@@ -292,10 +329,20 @@ new #[Title('Daily Production')] class extends Component {
 
                             <flux:field>
                                 <flux:label>Style</flux:label>
-                                <flux:select wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm">
+                                <flux:select wire:model.live="rows.{{ $i }}.style_id" size="sm">
                                     <flux:select.option value="">Select style…</flux:select.option>
-                                    @foreach ($orderItems as $item)
-                                        <flux:select.option value="{{ $item->id }}">{{ $item->style->style_no }} {{ $item->description }}</flux:select.option>
+                                    @foreach ($this->stylesForOrder($orderItems) as $style)
+                                        <flux:select.option value="{{ $style->id }}">{{ $style->style_no }} {{ $style->name }}</flux:select.option>
+                                    @endforeach
+                                </flux:select>
+                            </flux:field>
+
+                            <flux:field>
+                                <flux:label>Color</flux:label>
+                                <flux:select wire:key="mcolor-{{ $i }}-{{ $row['style_id'] }}" wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm" :disabled="! $row['style_id']">
+                                    <flux:select.option value="">Select color…</flux:select.option>
+                                    @foreach ($this->colorsForRow($i, $row['style_id'], $orderItems) as $item)
+                                        <flux:select.option value="{{ $item->id }}">{{ $this->colorLabel($item) }}</flux:select.option>
                                     @endforeach
                                 </flux:select>
                             </flux:field>
@@ -344,10 +391,11 @@ new #[Title('Daily Production')] class extends Component {
 
                 {{-- Tablet/desktop: table --}}
                 <div class="hidden overflow-x-auto sm:block">
-                    <table class="w-full min-w-[720px] text-sm">
+                    <table class="w-full min-w-[860px] text-sm">
                         <thead>
                             <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
                                 <th class="py-2 pr-2">Style</th>
+                                <th class="py-2 pr-2">Color</th>
                                 <th class="py-2 pr-2">Process</th>
                                 <th class="py-2 pr-2 text-right">Good</th>
                                 <th class="py-2 pr-2 text-right">Reject</th>
@@ -359,11 +407,19 @@ new #[Title('Daily Production')] class extends Component {
                         <tbody>
                             @foreach ($rows as $i => $row)
                                 <tr wire:key="row-{{ $i }}" class="border-b border-zinc-100 dark:border-zinc-800">
-                                    <td class="py-2 pr-2 min-w-48">
-                                        <flux:select wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm">
+                                    <td class="py-2 pr-2 min-w-40">
+                                        <flux:select wire:model.live="rows.{{ $i }}.style_id" size="sm">
                                             <flux:select.option value="">Select style…</flux:select.option>
-                                            @foreach ($orderItems as $item)
-                                                <flux:select.option value="{{ $item->id }}">{{ $item->style->style_no }} {{ $item->description }}</flux:select.option>
+                                            @foreach ($this->stylesForOrder($orderItems) as $style)
+                                                <flux:select.option value="{{ $style->id }}">{{ $style->style_no }} {{ $style->name }}</flux:select.option>
+                                            @endforeach
+                                        </flux:select>
+                                    </td>
+                                    <td class="py-2 pr-2 min-w-32">
+                                        <flux:select wire:key="color-{{ $i }}-{{ $row['style_id'] }}" wire:model.live="rows.{{ $i }}.sales_order_item_id" size="sm" :disabled="! $row['style_id']">
+                                            <flux:select.option value="">Select color…</flux:select.option>
+                                            @foreach ($this->colorsForRow($i, $row['style_id'], $orderItems) as $item)
+                                                <flux:select.option value="{{ $item->id }}">{{ $this->colorLabel($item) }}</flux:select.option>
                                             @endforeach
                                         </flux:select>
                                     </td>
@@ -395,7 +451,7 @@ new #[Title('Daily Production')] class extends Component {
                         </tbody>
                         <tfoot>
                             <tr class="font-medium">
-                                <td colspan="2" class="py-2 pr-2">Total (pcs)</td>
+                                <td colspan="3" class="py-2 pr-2">Total (pcs)</td>
                                 <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['good']) }}</td>
                                 <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['reject']) }}</td>
                                 <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($this->totals['missing']) }}</td>

@@ -84,10 +84,11 @@ class InventoryReportService
         return DB::table('sales_order_items as soi')
             ->join('sales_orders as so', 'so.id', '=', 'soi.sales_order_id')
             ->join('styles as s', 's.id', '=', 'soi.style_id')
+            ->leftJoin('colors as c', 'c.id', '=', 'soi.color_id')
             ->leftJoin('buyers as b', 'b.id', '=', 'so.buyer_id')
             ->when($salesOrderId, fn ($q) => $q->where('so.id', $salesOrderId))
             ->whereNotIn('so.status', ['cancelled'])
-            ->selectRaw("soi.id as item_id, soi.description, soi.order_qty, s.style_no,
+            ->selectRaw("soi.id as item_id, soi.description, soi.order_qty, s.style_no, c.name as color_name,
                 so.order_no, so.status, COALESCE(b.name, 'Own Brand') as buyer_name,
                 (SELECT COALESCE(SUM(pe.good_qty), 0) FROM production_entries pe
                     WHERE pe.sales_order_item_id = soi.id

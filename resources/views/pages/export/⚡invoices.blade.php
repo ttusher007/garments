@@ -61,7 +61,7 @@ new #[Title('Commercial Invoices')] class extends Component {
     </div>
 
     <div class="flex flex-col gap-3 sm:flex-row">
-        <flux:input wire:model.live.debounce.300ms="search" placeholder="Search invoice #, buyer, LC…" icon="magnifying-glass" class="max-w-sm" />
+        <flux:input wire:model.live.debounce.300ms="search" placeholder="Search invoice #, buyer, LC/TT…" icon="magnifying-glass" class="max-w-sm" />
         <flux:select wire:model.live="status" class="max-w-48">
             <flux:select.option value="">All statuses</flux:select.option>
             @foreach (\App\Models\CommercialInvoice::STATUSES as $value => $label)
@@ -75,7 +75,7 @@ new #[Title('Commercial Invoices')] class extends Component {
             <flux:table.column>Invoice #</flux:table.column>
             <flux:table.column>Date</flux:table.column>
             <flux:table.column>Buyer</flux:table.column>
-            <flux:table.column>LC</flux:table.column>
+            <flux:table.column>LC/TT</flux:table.column>
             <flux:table.column class="text-right">Qty (pcs)</flux:table.column>
             <flux:table.column class="text-right">Value (US$)</flux:table.column>
             <flux:table.column>Status</flux:table.column>

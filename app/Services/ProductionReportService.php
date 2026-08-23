@@ -25,7 +25,7 @@ class ProductionReportService
     /**
      * Production progress rows, filtered and grouped for the Progress report.
      *
-     * Filters: unit_id, from, to, style_id, stage_id, order_id — all optional.
+     * Filters: unit_id, from, to, style_id, color_id, stage_id, order_id — all optional.
      * $byDate=true returns one row per (unit, stage, item, date); false collapses dates
      * into a period summary per (unit, stage, item).
      */
@@ -33,7 +33,7 @@ class ProductionReportService
     {
         $group = [
             'pu.id', 'pu.name', 'pu.type', 'ps.id', 'ps.name', 'ps.sort_order',
-            'soi.id', 'soi.description', 'soi.order_qty', 's.style_no', 's.name', 'so.order_no', 'so.modality',
+            'soi.id', 'soi.description', 'soi.order_qty', 's.style_no', 's.name', 'c.name', 'so.order_no', 'so.modality',
         ];
         if ($byDate) {
             $group[] = 'pe.date';
@@ -45,17 +45,19 @@ class ProductionReportService
             ->join('sales_order_items as soi', 'soi.id', '=', 'pe.sales_order_item_id')
             ->join('sales_orders as so', 'so.id', '=', 'soi.sales_order_id')
             ->join('styles as s', 's.id', '=', 'soi.style_id')
+            ->leftJoin('colors as c', 'c.id', '=', 'soi.color_id')
             ->when($filters['unit_id'] ?? null, fn ($q, $v) => $q->where('pe.production_unit_id', $v))
             ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('pe.date', '>=', $v))
             ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('pe.date', '<=', $v))
             ->when($filters['style_id'] ?? null, fn ($q, $v) => $q->where('soi.style_id', $v))
+            ->when($filters['color_id'] ?? null, fn ($q, $v) => $q->where('soi.color_id', $v))
             ->when($filters['stage_id'] ?? null, fn ($q, $v) => $q->where('pe.production_stage_id', $v))
             ->when($filters['order_id'] ?? null, fn ($q, $v) => $q->where('so.id', $v))
             ->groupBy($group)
             ->selectRaw('pu.id as unit_id, pu.name as unit_name, pu.type as unit_type,
                 ps.id as stage_id, ps.name as stage_name, ps.sort_order,
                 soi.id as item_id, soi.description as item_description, soi.order_qty,
-                s.style_no, s.name as style_name, so.order_no, so.modality,
+                s.style_no, s.name as style_name, c.name as color_name, so.order_no, so.modality,
                 '.($byDate ? 'pe.date as date,' : '').'
                 SUM(pe.good_qty) as good_qty, SUM(pe.reject_qty) as reject_qty, SUM(pe.missing_qty) as missing_qty')
             ->orderBy('pu.name')
@@ -74,7 +76,7 @@ class ProductionReportService
      */
     public function wipByOrder(int $salesOrderId): array
     {
-        $order = SalesOrder::with(['buyer', 'items.style', 'productionUnit'])->findOrFail($salesOrderId);
+        $order = SalesOrder::with(['buyer', 'items.style', 'items.color', 'productionUnit'])->findOrFail($salesOrderId);
 
         $stages = ProductionStage::query()
             ->active()

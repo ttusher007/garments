@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\Concerns\AuthorizesAccess;
+use App\Models\Color;
 use App\Models\ProductionStage;
 use App\Models\ProductionUnit;
 use App\Models\SalesOrder;
@@ -16,6 +17,7 @@ new #[Title('Production Progress')] class extends Component {
     public string $from = '';
     public string $to = '';
     public ?int $style_id = null;
+    public ?int $color_id = null;
     public ?int $stage_id = null;
     public ?int $order_id = null;
     public bool $byDate = true;
@@ -34,6 +36,7 @@ new #[Title('Production Progress')] class extends Component {
             'from' => $this->from ?: null,
             'to' => $this->to ?: null,
             'style_id' => $this->style_id,
+            'color_id' => $this->color_id,
             'stage_id' => $this->stage_id,
             'order_id' => $this->order_id,
         ], $this->byDate);
@@ -47,6 +50,7 @@ new #[Title('Production Progress')] class extends Component {
             ],
             'units' => ProductionUnit::orderBy('type')->orderBy('name')->get(['id', 'name', 'type']),
             'styles' => Style::orderBy('style_no')->get(['id', 'style_no', 'name']),
+            'colors' => Color::active()->orderBy('name')->get(['id', 'name']),
             'stages' => ProductionStage::ordered()->get(['id', 'name']),
             'orders' => SalesOrder::orderBy('order_no')->get(['id', 'order_no']),
         ];
@@ -58,7 +62,7 @@ new #[Title('Production Progress')] class extends Component {
     <flux:heading size="xl">Production Progress</flux:heading>
 
     <flux:card class="flex flex-col gap-4">
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
             <flux:field>
                 <flux:label>Unit / Factory</flux:label>
                 <flux:select wire:model.live="unit_id">
@@ -82,6 +86,15 @@ new #[Title('Production Progress')] class extends Component {
                     <flux:select.option value="">All styles</flux:select.option>
                     @foreach ($styles as $s)
                         <flux:select.option value="{{ $s->id }}">{{ $s->style_no }} — {{ $s->name }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+            </flux:field>
+            <flux:field>
+                <flux:label>Color</flux:label>
+                <flux:select wire:model.live="color_id">
+                    <flux:select.option value="">All colors</flux:select.option>
+                    @foreach ($colors as $c)
+                        <flux:select.option value="{{ $c->id }}">{{ $c->name }}</flux:select.option>
                     @endforeach
                 </flux:select>
             </flux:field>
@@ -117,12 +130,13 @@ new #[Title('Production Progress')] class extends Component {
             </div>
 
             <div class="overflow-x-auto">
-                <table class="w-full min-w-[640px] text-sm">
+                <table class="w-full min-w-[760px] text-sm">
                     <thead>
                         <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
                             <th class="py-2 pr-2">Process</th>
                             <th class="py-2 pr-2">Order</th>
                             <th class="py-2 pr-2">Style / Item</th>
+                            <th class="py-2 pr-2">Color</th>
                             @if ($byDate)
                                 <th class="py-2 pr-2">Date</th>
                             @endif
@@ -137,6 +151,7 @@ new #[Title('Production Progress')] class extends Component {
                                 <td class="py-2 pr-2 font-medium text-zinc-800 dark:text-white">{{ $row->stage_name }}</td>
                                 <td class="py-2 pr-2">{{ $row->order_no }}</td>
                                 <td class="py-2 pr-2">{{ $row->style_no }} — {{ $row->item_description }}</td>
+                                <td class="py-2 pr-2">{{ $row->color_name ?? '—' }}</td>
                                 @if ($byDate)
                                     <td class="py-2 pr-2 whitespace-nowrap">{{ \Illuminate\Support\Carbon::parse($row->date)->format('d-M-Y') }}</td>
                                 @endif
@@ -148,7 +163,7 @@ new #[Title('Production Progress')] class extends Component {
                     </tbody>
                     <tfoot>
                         <tr class="font-medium">
-                            <td colspan="{{ $byDate ? 4 : 3 }}" class="py-2 pr-2">Unit total</td>
+                            <td colspan="{{ $byDate ? 5 : 4 }}" class="py-2 pr-2">Unit total</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($unitRows->sum('good_qty')) }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($unitRows->sum('reject_qty')) }}</td>
                             <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($unitRows->sum('missing_qty')) }}</td>
