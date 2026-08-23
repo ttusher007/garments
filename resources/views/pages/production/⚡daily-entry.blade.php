@@ -14,11 +14,14 @@ use App\Services\ProductionEntryService;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
-new #[Title('Daily Production')] class extends Component {
+new #[Title('Daily Production')] class extends Component
+{
     use AuthorizesAccess, InteractsWithToasts, PreventsDoubleSubmission, RestrictsEntryDate;
 
     public string $date = '';
+
     public ?int $production_unit_id = null;
+
     public ?int $sales_order_id = null;
 
     /** @var array<int, array{style_id:?int, sales_order_item_id:?int, production_stage_id:?int, good_qty:string, reject_qty:string, missing_qty:string, remarks:?string}> */
@@ -97,18 +100,14 @@ new #[Title('Daily Production')] class extends Component {
         return $orderItems->pluck('style')->unique('id')->values();
     }
 
-    /** Color choices for a row's chosen style — excludes colors another row already uses, so the same style+color can't be picked twice on one entry form. */
+    /**
+     * Color choices for a row's chosen style. The same style+color can be picked on more than
+     * one row as long as each row targets a different process — that dedup happens in
+     * stagesForRow(), so this list is not restricted by what other rows already use.
+     */
     public function colorsForRow(int $index, ?int $styleId, $orderItems)
     {
-        $usedItemIds = collect($this->rows)
-            ->except($index)
-            ->pluck('sales_order_item_id')
-            ->filter()
-            ->all();
-
-        return $orderItems->where('style_id', $styleId)
-            ->reject(fn ($item) => in_array($item->id, $usedItemIds))
-            ->values();
+        return $orderItems->where('style_id', $styleId)->values();
     }
 
     /** Color dropdown label for one order item — falls back to the item's own description when it carries no color. */

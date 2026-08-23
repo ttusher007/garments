@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ProductionStage;
 use App\Models\ProductionUnit;
 use App\Models\SalesOrder;
+use App\Models\SalesOrderItem;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -65,6 +66,91 @@ class ProductionReportService
             ->when($byDate, fn ($q) => $q->orderBy('pe.date'))
             ->orderBy('so.order_no')
             ->get();
+    }
+
+    /**
+     * Pivoted progress: one row per order item (order + style + color), one [order_qty, done_qty]
+     * pair per process column plus a trailing Shipped column. Process columns are the distinct
+     * stages actually recorded against the matched items (in stage sort order) — filters are the
+     * same as progress() minus $byDate, which has no meaning for a pivoted view.
+     *
+     * @return array{stages: Collection, rows: Collection, totals: array}
+     */
+    public function progressTable(array $filters): array
+    {
+        $items = SalesOrderItem::query()
+            ->with(['style', 'color', 'order'])
+            ->whereHas('order', function ($q) use ($filters) {
+                $q->when($filters['unit_id'] ?? null, fn ($q, $v) => $q->where('production_unit_id', $v))
+                    ->when($filters['order_id'] ?? null, fn ($q, $v) => $q->where('id', $v));
+            })
+            ->when($filters['style_id'] ?? null, fn ($q, $v) => $q->where('style_id', $v))
+            ->when($filters['color_id'] ?? null, fn ($q, $v) => $q->where('color_id', $v))
+            ->get();
+
+        if ($items->isEmpty()) {
+            return ['stages' => collect(), 'rows' => collect(), 'totals' => []];
+        }
+
+        $itemIds = $items->pluck('id');
+
+        $entrySums = DB::table('production_entries as pe')
+            ->join('production_stages as ps', 'ps.id', '=', 'pe.production_stage_id')
+            ->whereIn('pe.sales_order_item_id', $itemIds)
+            ->when($filters['unit_id'] ?? null, fn ($q, $v) => $q->where('pe.production_unit_id', $v))
+            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('pe.date', '>=', $v))
+            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('pe.date', '<=', $v))
+            ->when($filters['stage_id'] ?? null, fn ($q, $v) => $q->where('pe.production_stage_id', $v))
+            ->groupBy('pe.sales_order_item_id', 'ps.id', 'ps.name', 'ps.sort_order')
+            ->selectRaw('pe.sales_order_item_id as item_id, ps.id as stage_id, ps.name as stage_name, ps.sort_order,
+                SUM(pe.good_qty) as good_qty')
+            ->orderBy('ps.sort_order')
+            ->get();
+
+        $stages = $entrySums->unique('stage_id')->sortBy('sort_order')->values()
+            ->map(fn ($s) => ['id' => $s->stage_id, 'name' => $s->stage_name])
+            ->values();
+
+        $sumsByItem = $entrySums->groupBy('item_id');
+
+        $shippedByItem = DB::table('delivery_challan_items as dci')
+            ->whereIn('dci.sales_order_item_id', $itemIds)
+            ->groupBy('dci.sales_order_item_id')
+            ->selectRaw('dci.sales_order_item_id as item_id, SUM(dci.qty) as shipped_qty')
+            ->pluck('shipped_qty', 'item_id');
+
+        $rows = $items
+            ->sortBy(fn ($i) => [$i->order->order_no, $i->style->style_no, $i->color?->name])
+            ->values()
+            ->map(function ($item) use ($stages, $sumsByItem, $shippedByItem) {
+                $byStage = ($sumsByItem[$item->id] ?? collect())->keyBy('stage_id');
+
+                $cells = $stages->map(fn ($stage) => [
+                    'order_qty' => (int) $item->order_qty,
+                    'done_qty' => (int) ($byStage[$stage['id']]->good_qty ?? 0),
+                ])->values();
+
+                return [
+                    'order_no' => $item->order->order_no,
+                    'style_no' => $item->style->style_no,
+                    'style_name' => $item->style->name,
+                    'color_name' => $item->color?->name ?? '—',
+                    'order_qty' => (int) $item->order_qty,
+                    'cells' => $cells,
+                    'shipped_qty' => (int) ($shippedByItem[$item->id] ?? 0),
+                ];
+            });
+
+        $totals = [
+            'order_qty' => $rows->sum('order_qty'),
+            'cells' => $stages->map(fn ($stage, $i) => [
+                'order_qty' => $rows->sum('order_qty'),
+                'done_qty' => $rows->sum(fn ($r) => $r['cells'][$i]['done_qty']),
+            ])->values(),
+            'shipped_qty' => $rows->sum('shipped_qty'),
+        ];
+
+        return ['stages' => $stages, 'rows' => $rows, 'totals' => $totals];
     }
 
     /**

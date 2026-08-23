@@ -1,5 +1,6 @@
 <?php
 
+use App\Exports\ProductionProgressTableExport;
 use App\Livewire\Concerns\AuthorizesAccess;
 use App\Models\Color;
 use App\Models\ProductionStage;
@@ -7,20 +8,32 @@ use App\Models\ProductionUnit;
 use App\Models\SalesOrder;
 use App\Models\Style;
 use App\Services\ProductionReportService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Livewire\Attributes\Title;
 use Livewire\Component;
+use Maatwebsite\Excel\Facades\Excel;
 
-new #[Title('Production Progress')] class extends Component {
+new #[Title('Production Progress')] class extends Component
+{
     use AuthorizesAccess;
 
     public ?int $unit_id = null;
+
     public string $from = '';
+
     public string $to = '';
+
     public ?int $style_id = null;
+
     public ?int $color_id = null;
+
     public ?int $stage_id = null;
+
     public ?int $order_id = null;
+
     public bool $byDate = true;
+
+    public string $view = 'list';
 
     public function mount(): void
     {
@@ -29,9 +42,10 @@ new #[Title('Production Progress')] class extends Component {
         $this->to = now()->toDateString();
     }
 
-    public function with(ProductionReportService $service): array
+    /** Current filter set shared by the list query, the tabular query and both exports. */
+    public function filters(): array
     {
-        $rows = $service->progress([
+        return [
             'unit_id' => $this->unit_id,
             'from' => $this->from ?: null,
             'to' => $this->to ?: null,
@@ -39,20 +53,58 @@ new #[Title('Production Progress')] class extends Component {
             'color_id' => $this->color_id,
             'stage_id' => $this->stage_id,
             'order_id' => $this->order_id,
-        ], $this->byDate);
+        ];
+    }
 
-        return [
+    public function exportTablePdf(ProductionReportService $service)
+    {
+        $data = $service->progressTable($this->filters());
+        $pdf = Pdf::loadView('pages.reports.production-progress-table-pdf', $data);
+
+        return response()->streamDownload(
+            fn () => print ($pdf->output()),
+            'production-progress-'.now()->format('Ymd-His').'.pdf',
+        );
+    }
+
+    public function exportTableExcel(ProductionReportService $service)
+    {
+        $data = $service->progressTable($this->filters());
+
+        return Excel::download(new ProductionProgressTableExport($data), 'production-progress-'.now()->format('Ymd-His').'.xlsx');
+    }
+
+    public function with(ProductionReportService $service): array
+    {
+        $filters = $this->filters();
+
+        $result = [
+            'units' => ProductionUnit::orderBy('type')->orderBy('name')->get(['id', 'name', 'type']),
+            'styles' => Style::orderBy('style_no')->get(['id', 'style_no', 'name']),
+            'colors' => Color::active()->orderBy('name')->get(['id', 'name']),
+            'stages' => ProductionStage::ordered()->get(['id', 'name']),
+            'orders' => SalesOrder::orderBy('order_no')->get(['id', 'order_no']),
+        ];
+
+        if ($this->view === 'table') {
+            $table = $service->progressTable($filters);
+
+            return $result + [
+                'tableStages' => $table['stages'],
+                'tableRows' => $table['rows'],
+                'tableTotals' => $table['totals'],
+            ];
+        }
+
+        $rows = $service->progress($filters, $this->byDate);
+
+        return $result + [
             'rowsByUnit' => $rows->groupBy('unit_id'),
             'totals' => [
                 'good' => (int) $rows->sum('good_qty'),
                 'reject' => (int) $rows->sum('reject_qty'),
                 'missing' => (int) $rows->sum('missing_qty'),
             ],
-            'units' => ProductionUnit::orderBy('type')->orderBy('name')->get(['id', 'name', 'type']),
-            'styles' => Style::orderBy('style_no')->get(['id', 'style_no', 'name']),
-            'colors' => Color::active()->orderBy('name')->get(['id', 'name']),
-            'stages' => ProductionStage::ordered()->get(['id', 'name']),
-            'orders' => SalesOrder::orderBy('order_no')->get(['id', 'order_no']),
         ];
     }
 };
@@ -117,9 +169,83 @@ new #[Title('Production Progress')] class extends Component {
                 </flux:select>
             </flux:field>
         </div>
-        <flux:switch wire:model.live="byDate" label="Show date-wise rows" />
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <flux:radio.group wire:model.live="view" variant="segmented">
+                <flux:radio value="list" label="List" />
+                <flux:radio value="table" label="Tabular" />
+            </flux:radio.group>
+
+            @if ($view === 'list')
+                <flux:switch wire:model.live="byDate" label="Show date-wise rows" />
+            @else
+                <div class="flex gap-2">
+                    <flux:button size="sm" variant="ghost" icon="arrow-down-tray" wire:click="exportTablePdf">PDF</flux:button>
+                    <flux:button size="sm" variant="ghost" icon="arrow-down-tray" wire:click="exportTableExcel">Excel</flux:button>
+                </div>
+            @endif
+        </div>
     </flux:card>
 
+    @if ($view === 'table')
+        <flux:card class="flex flex-col gap-3">
+            @if ($tableRows->isEmpty())
+                <flux:text class="text-center text-zinc-500">No matching order items for the selected filters.</flux:text>
+            @else
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm" style="min-width: {{ 620 + $tableStages->count() * 140 }}px">
+                        <thead>
+                            <tr class="border-b border-zinc-200 text-left text-zinc-500 dark:border-zinc-700">
+                                <th class="py-2 pr-2" rowspan="2">SL#</th>
+                                <th class="py-2 pr-2" rowspan="2">Order #</th>
+                                <th class="py-2 pr-2" rowspan="2">Style</th>
+                                <th class="py-2 pr-2" rowspan="2">Color</th>
+                                <th class="py-2 pr-2 text-right" rowspan="2">Order Qty</th>
+                                @foreach ($tableStages as $stage)
+                                    <th class="py-2 pr-2 text-center border-l border-zinc-200 dark:border-zinc-700" colspan="2">{{ $stage['name'] }}</th>
+                                @endforeach
+                                <th class="py-2 pr-2 text-right border-l border-zinc-200 dark:border-zinc-700" rowspan="2">Shipped</th>
+                            </tr>
+                            <tr class="border-b border-zinc-200 text-right text-xs text-zinc-400 dark:border-zinc-700">
+                                @foreach ($tableStages as $stage)
+                                    <th class="py-1 pr-2 border-l border-zinc-200 dark:border-zinc-700">Ord.</th>
+                                    <th class="py-1 pr-2">Done</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($tableRows as $i => $row)
+                                <tr class="border-b border-zinc-100 dark:border-zinc-800">
+                                    <td class="py-2 pr-2">{{ $i + 1 }}</td>
+                                    <td class="py-2 pr-2">{{ $row['order_no'] }}</td>
+                                    <td class="py-2 pr-2">{{ $row['style_no'] }} — {{ $row['style_name'] }}</td>
+                                    <td class="py-2 pr-2">{{ $row['color_name'] }}</td>
+                                    <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($row['order_qty']) }}</td>
+                                    @foreach ($row['cells'] as $cell)
+                                        <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($cell['order_qty']) }}</td>
+                                        <td class="py-2 pr-2 text-right tabular-nums {{ $cell['done_qty'] < $cell['order_qty'] ? 'text-amber-600' : 'text-emerald-600' }}">{{ number_format($cell['done_qty']) }}</td>
+                                    @endforeach
+                                    <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($row['shipped_qty']) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                        <tfoot>
+                            <tr class="font-medium">
+                                <td class="py-2 pr-2" colspan="4">Total</td>
+                                <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($tableTotals['order_qty']) }}</td>
+                                @foreach ($tableTotals['cells'] as $cell)
+                                    <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($cell['order_qty']) }}</td>
+                                    <td class="py-2 pr-2 text-right tabular-nums">{{ number_format($cell['done_qty']) }}</td>
+                                @endforeach
+                                <td class="py-2 pr-2 text-right tabular-nums border-l border-zinc-100 dark:border-zinc-800">{{ number_format($tableTotals['shipped_qty']) }}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            @endif
+        </flux:card>
+    @endif
+
+    @if ($view === 'list')
     @forelse ($rowsByUnit as $unitRows)
         <flux:card class="flex flex-col gap-3">
             <div class="flex items-center gap-2">
@@ -187,5 +313,6 @@ new #[Title('Production Progress')] class extends Component {
                 <span>Missing: <span class="font-semibold tabular-nums text-amber-600">{{ number_format($totals['missing']) }}</span></span>
             </div>
         </flux:card>
+    @endif
     @endif
 </div>
