@@ -388,7 +388,10 @@ new #[Title('Daily Production')] class extends Component
 
                             @php($hint = $this->rowHint($row, $itemsById, $stages))
                             @if ($hint)
-                                <flux:text class="text-xs text-zinc-400">{{ $hint['label'] }}: {{ number_format($hint['qty']) }} pcs</flux:text>
+                                <flux:text class="text-xs text-zinc-400">
+                                    {{ $hint['label'] }}: {{ number_format($hint['qty']) }} pcs
+                                    &middot; {{ $hint['current_label'] }}: {{ number_format($hint['current_qty']) }} pcs
+                                </flux:text>
                             @endif
 
                             <div class="grid grid-cols-3 gap-2">
@@ -476,7 +479,10 @@ new #[Title('Daily Production')] class extends Component
                                     <td class="py-2 pr-2 min-w-20">
                                         <flux:input type="number" min="0" size="sm" wire:model="rows.{{ $i }}.good_qty" class="text-right" />
                                         @if ($hint)
-                                            <div class="mt-1 text-right text-xs text-zinc-400">{{ $hint['label'] }}: {{ number_format($hint['qty']) }}</div>
+                                            <div class="mt-1 text-right text-xs text-zinc-400">
+                                                <div>{{ $hint['label'] }}: {{ number_format($hint['qty']) }}</div>
+                                                <div>{{ $hint['current_label'] }}: {{ number_format($hint['current_qty']) }}</div>
+                                            </div>
                                         @endif
                                     </td>
                                     <td class="py-2 pr-2 min-w-20">
