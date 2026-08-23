@@ -378,7 +378,7 @@ new #[Title('Daily Production')] class extends Component
 
                             <flux:field>
                                 <flux:label>Process</flux:label>
-                                <flux:select wire:model="rows.{{ $i }}.production_stage_id" size="sm">
+                                <flux:select wire:model.live="rows.{{ $i }}.production_stage_id" size="sm">
                                     <flux:select.option value="">Select process…</flux:select.option>
                                     @foreach ($this->stagesForRow($i, $row, $stages, $itemsById) as $stage)
                                         <flux:select.option value="{{ $stage->id }}">{{ $stage->name }}</flux:select.option>
@@ -466,7 +466,7 @@ new #[Title('Daily Production')] class extends Component
                                         </flux:select>
                                     </td>
                                     <td class="py-2 pr-2 min-w-40">
-                                        <flux:select wire:model="rows.{{ $i }}.production_stage_id" size="sm">
+                                        <flux:select wire:model.live="rows.{{ $i }}.production_stage_id" size="sm">
                                             <flux:select.option value="">Select process…</flux:select.option>
                                             @foreach ($this->stagesForRow($i, $row, $stages, $itemsById) as $stage)
                                                 <flux:select.option value="{{ $stage->id }}">{{ $stage->name }}</flux:select.option>
